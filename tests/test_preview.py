@@ -4,11 +4,11 @@ import gzip
 import json
 import logging
 import threading
-from datetime import UTC, datetime, timedelta
 from urllib.parse import quote, quote_plus
 
 import pytest
 from aiohttp import web
+from conftest import _ago
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
