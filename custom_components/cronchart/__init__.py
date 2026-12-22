@@ -1,6 +1,7 @@
 """Chart any HTTP API, polled on a cron schedule."""
 
 import json
+import math
 from datetime import timedelta
 from typing import Any
 
@@ -32,7 +33,11 @@ def _scalar(value: Any) -> Any:
 
 
 def _timeout(value: Any) -> float:
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+    if (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and 0 < value < math.inf
+    ):
         return value
     raise probatio.Invalid("expected seconds above 0")
 
@@ -75,7 +80,7 @@ CHART_SCHEMA = probatio.Schema(
 
 
 class _Loader(yaml.SafeLoader):
-    """Safe YAML that keeps dates as text."""
+    pass
 
 
 _Loader.yaml_implicit_resolvers = {
@@ -125,7 +130,6 @@ def _newest(cursor: dict, data: Any) -> Any:
 
 
 def _points(records: list, mapping: dict, oldest: int, tz) -> tuple[dict, int]:
-    """Return {series: {ts: point}} and how many points were older than 'keep'."""
     series: dict[str, dict[int, str]] = {}
     dropped = 0
     for number, record in enumerate(records, 1):
@@ -150,8 +154,9 @@ def _points(records: list, mapping: dict, oldest: int, tz) -> tuple[dict, int]:
     return series, dropped
 
 
-def _short(value: Any) -> Any:
-    """Cut a large value; only ever call this on scrubbed data."""
+def _short(value: Any, scrub) -> Any:
+    # scrub first: a cut through a secret would no longer match it
+    value = scrub(value)
     text = json.dumps(value)
     return value if len(text) <= SHOWN_CHARS else f"{text[:SHOWN_CHARS]}..."
 
@@ -211,17 +216,16 @@ async def _preview(hass: HomeAssistant, text: str, scrub) -> dict[str, Any]:
     if payload is not None:
         request["payload"] = payload
 
-    # Secrets are replaced before anything is cut, so no partial one survives.
     shown = {}
     for name, points in list(series.items())[:SHOWN_SERIES]:
         shown[scrub(name)[:200]] = {
             "total": len(points),
             "latest": [
-                _short(scrub([ts, *json.loads(points[ts])]))
+                _short([ts, *json.loads(points[ts])], scrub)
                 for ts in sorted(points)[-SHOWN:]
             ],
         }
-    values = {k: _short(scrub(v)) for k, v in found.items()}
+    values = {k: _short(v, scrub) for k, v in found.items()}
     chart_id = slugify(doc["name"])
     try:
         card = chart.build_card(
@@ -235,7 +239,7 @@ async def _preview(hass: HomeAssistant, text: str, scrub) -> dict[str, Any]:
             "request": request,
             "records": {
                 "total": len(records),
-                "first": [_short(scrub(r)) for r in records[:SHOWN]],
+                "first": [_short(r, scrub) for r in records[:SHOWN]],
             },
             "points": {
                 "total": sum(map(len, series.values())),

@@ -188,7 +188,6 @@ async def request(
 
 
 async def _read(stream: asyncio.StreamReader, keep: int) -> bytes:
-    """Drain a stream, keeping at most 'keep' bytes."""
     out = bytearray()
     while chunk := await stream.read(65536):
         out += chunk[: keep - len(out)]

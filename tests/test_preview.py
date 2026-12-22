@@ -13,7 +13,7 @@ from aiohttp.test_utils import TestServer
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.cronchart import chart, fetch
+from custom_components.cronchart import SHOWN_CHARS, chart, fetch
 from custom_components.cronchart.const import DOMAIN
 
 HEADER = 'hdr key/+="x\\ü'
@@ -47,8 +47,6 @@ def _usage(request):
 
 
 class Api:
-    """A real HTTP server that records requests and answers as told."""
-
     def __init__(self):
         self.seen = []
         self.reply = _usage
@@ -192,6 +190,7 @@ async def test_yaml_tags_refused(hass, api, preview, tag):
         ({"map": {"y": "tokens"}}, "map"),
         ({"params": {"a": True}}, "params"),
         ({"timeout": 0}, "timeout"),
+        ({"timeout": float("inf")}, "timeout"),
         ({"method": "DELETE"}, "method"),
         ({"payload": "x"}, "POST"),
         ({"headers": {"host": "evil"}}, "Host"),
@@ -478,7 +477,7 @@ async def test_secrets_never_shown(hass, api, preview, caplog, auth):
             leak: leak,
         }
         record = {"num": 987654} | record
-        long = "x" * 1993 + PARAM  # cut in the middle of the secret
+        long = "x" * (SHOWN_CHARS - 7) + PARAM
         return web.json_response({"data": [record], "next": leak, "long": long})
 
     api.reply = echo
