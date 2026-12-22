@@ -1,0 +1,163 @@
+"""Connection form and reauth."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from typing import Any
+
+import probatio
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.const import (
+    CONF_HEADERS,
+    CONF_NAME,
+    CONF_PARAMS,
+    CONF_PASSWORD,
+    CONF_URL,
+    CONF_USERNAME,
+)
+from homeassistant.helpers.selector import (
+    ObjectSelector,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
+from homeassistant.util import slugify
+from yarl import URL
+
+from .const import DOMAIN
+
+HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+
+SECRETS_SCHEMA = {
+    probatio.Optional(CONF_HEADERS): ObjectSelector(),
+    probatio.Optional(CONF_PARAMS): ObjectSelector(),
+    probatio.Optional(CONF_USERNAME): TextSelector(),
+    probatio.Optional(CONF_PASSWORD): TextSelector(
+        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+    ),
+}
+USER_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_NAME): TextSelector(),
+        probatio.Required(CONF_URL): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.URL)
+        ),
+        **SECRETS_SCHEMA,
+    }
+)
+
+
+def _valid_url(value: str) -> bool:
+    try:
+        url = URL(value)
+        url.port  # noqa: B018 - raises on a bad port
+    except ValueError:
+        return False
+    # yarl drops empty userinfo, query and fragment, so look for the delimiters
+    return (
+        url.scheme in ("http", "https")
+        and bool(url.host)
+        and not set("?#") & set(value)
+        and "@" not in value.partition("//")[2].partition("/")[0]
+        and not any(c.isspace() for c in value)
+    )
+
+
+def _mapping(value: Any) -> dict[str, str] | None:
+    """Return a str -> str mapping, or None if the input is not one."""
+    if value is None or value == "":
+        return {}
+    if not isinstance(value, dict) or not all(
+        isinstance(k, str)
+        and k
+        and isinstance(v, (str, int, float))
+        and not isinstance(v, bool)
+        for k, v in value.items()
+    ):
+        return None
+    return {k: str(v) for k, v in value.items()}
+
+
+def _secrets(user_input: dict[str, Any], errors: dict[str, str]) -> dict[str, Any]:
+    """Validate and normalize the secret fields, filling errors."""
+    headers = _mapping(user_input.get(CONF_HEADERS))
+    params = _mapping(user_input.get(CONF_PARAMS))
+    username = user_input.get(CONF_USERNAME, "")
+    password = user_input.get(CONF_PASSWORD, "")
+    # aiohttp puts a rejected header value into its error text
+    if headers is None or not all(
+        HEADER_NAME.fullmatch(k) and not set("\r\n\0") & set(v)
+        for k, v in headers.items()
+    ):
+        errors[CONF_HEADERS] = "invalid_headers"
+    if params is None:
+        errors[CONF_PARAMS] = "invalid_params"
+    if ":" in username:
+        errors[CONF_USERNAME] = "invalid_username"
+    if (username or password) and any(
+        k.lower() == "authorization" for k in headers or {}
+    ):
+        errors["base"] = "auth_conflict"
+    return {
+        CONF_HEADERS: headers,
+        CONF_PARAMS: params,
+        CONF_USERNAME: username,
+        CONF_PASSWORD: password,
+    }
+
+
+class CronchartConfigFlow(ConfigFlow, domain=DOMAIN):
+    """One config entry per API connection."""
+
+    VERSION = 1
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            name = user_input[CONF_NAME].strip()
+            url = user_input[CONF_URL].strip()
+            # slugify returns "unknown" when nothing usable is left
+            connection_id = slugify(name)
+            if connection_id in ("", "unknown"):
+                errors[CONF_NAME] = "invalid_name"
+            if not _valid_url(url):
+                errors[CONF_URL] = "invalid_url"
+            secrets = _secrets(user_input, errors)
+            if not errors:
+                await self.async_set_unique_id(connection_id)
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title=name, data={CONF_URL: url, **secrets}
+                )
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, user_input),
+            errors=errors,
+        )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Replace all secrets; the stored ones are never sent to the form."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            secrets = _secrets(user_input, errors)
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    self._get_reauth_entry(), data_updates=secrets
+                )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=probatio.Schema(SECRETS_SCHEMA),
+            errors=errors,
+        )

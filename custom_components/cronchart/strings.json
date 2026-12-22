@@ -1,0 +1,50 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add an API connection",
+        "data": {
+          "name": "Name",
+          "url": "Base URL",
+          "headers": "Headers",
+          "params": "Query parameters",
+          "username": "Username",
+          "password": "Password"
+        },
+        "data_description": {
+          "name": "Charts refer to the connection by this name in lower case with underscores: \"My API\" becomes my_api.",
+          "url": "http or https, without credentials, query or fragment.",
+          "headers": "YAML mapping, for example `X-API-Key: abc123`.",
+          "params": "YAML mapping sent with every request, for example `api_key: abc123`.",
+          "username": "For basic authentication."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Update credentials for {name}",
+        "description": "Enter all credentials again. They replace the stored ones, and empty fields are removed.",
+        "data": {
+          "headers": "Headers",
+          "params": "Query parameters",
+          "username": "Username",
+          "password": "Password"
+        },
+        "data_description": {
+          "headers": "YAML mapping, for example `X-API-Key: abc123`.",
+          "params": "YAML mapping sent with every request, for example `api_key: abc123`.",
+          "username": "For basic authentication."
+        }
+      }
+    },
+    "error": {
+      "invalid_name": "Use a name with letters or numbers.",
+      "invalid_url": "Enter an http or https URL with a host and without credentials, query or fragment.",
+      "invalid_headers": "Enter a mapping of header names to single-line text values.",
+      "invalid_params": "Enter a mapping of parameter names to text or number values.",
+      "invalid_username": "A basic authentication username cannot contain a colon.",
+      "auth_conflict": "Use either an Authorization header or a username and password, not both."
+    },
+    "abort": {
+      "already_configured": "A connection with this name already exists."
+    }
+  }
+}
