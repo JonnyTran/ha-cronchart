@@ -5,6 +5,9 @@
     "@JonnyTran"
   ],
   "config_flow": true,
+  "dependencies": [
+    "websocket_api"
+  ],
   "documentation": "https://github.com/JonnyTran/ha-cronchart",
   "integration_type": "service",
   "iot_class": "cloud_polling",
