@@ -108,7 +108,7 @@ class CronchartCard extends HTMLElement {
     const card = createCardElement(config);
     this._card = card;
     this._feed();
-    card.addEventListener("ll-rebuild", (ev) => { ev.stopPropagation(); this._show(config); }, { once: true });
+    card.addEventListener("ll-rebuild", (ev) => { ev.stopPropagation(); if (config === this._config) this._show(config); }, { once: true });
     this.replaceChildren(card);
   }
 
