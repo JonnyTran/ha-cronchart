@@ -51,6 +51,9 @@ def to_dt(value, tz=UTC):
     dt = datetime.fromisoformat(value)
     return dt if dt.tzinfo else dt.replace(tzinfo=tz)
 
+def cursor_dt(value, how):
+    return to_dt(float(value) if how in ("s", "ms") and isinstance(value, str) else value)
+
 def fmt(dt, how):
     return {"iso": lambda: dt.isoformat().replace("+00:00", "Z"), "date": lambda: dt.date().isoformat(),
             "s": lambda: int(dt.timestamp()), "ms": lambda: int(dt.timestamp() * 1000)}[how]()
@@ -60,7 +63,7 @@ def since(cfg, saved, now, keep):
     if how == "raw":
         return cfg["initial_value"] if saved is None else saved
     oldest = now - timedelta(seconds=keep)
-    dt = max(to_dt(saved) - timedelta(seconds=seconds(cfg.get("lag", "0s"))), oldest) if saved is not None else oldest
+    dt = max(cursor_dt(saved, how) - timedelta(seconds=seconds(cfg.get("lag", "0s"))), oldest) if saved is not None else oldest
     if align := cfg.get("align"):
         if align not in ("hour", "day"):
             raise ValueError(f"'align' must be hour or day, not {align!r}")

@@ -1,70 +1,30 @@
 """Chart any HTTP API, polled on a cron schedule."""
 
 import json
-from datetime import timedelta
+import logging
 from typing import Any
 
 import probatio
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import collection
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
-from . import chart, document, fetch
+from . import chart, coordinator, document, fetch
 from .const import DATA_CHARTS, DATA_DB, DOMAIN, SHOWN_CHARS
 from .db import Database
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+PLATFORMS = [Platform.SENSOR]
+_LOGGER = logging.getLogger(__name__)
 
 SHOWN = 5
 SHOWN_SERIES = 20
-
-
-def _newest(cursor: dict, data: Any) -> Any:
-    found = chart.select(cursor["select"], data)
-    how = cursor.get("format", "iso")
-    if not found or how == "raw":
-        return found[-1] if found else None
-
-    def when(value):
-        numeric = how in ("s", "ms") and isinstance(value, str)
-        return chart.to_dt(float(value) if numeric else value)
-
-    try:
-        return max(found, key=when)
-    except (ValueError, TypeError, OverflowError, OSError):
-        raise ValueError("cursor.select: a value is not a date") from None
-
-
-def _points(records: list, mapping: dict, oldest: int, tz) -> tuple[dict, int]:
-    series: dict[str, dict[int, str]] = {}
-    dropped = 0
-    for number, record in enumerate(records, 1):
-        if not isinstance(record, dict):
-            raise ValueError(
-                f"record {number} is not an object: 'select' must match the "
-                "records themselves, e.g. $.data[*]"
-            )
-        try:
-            points = list(chart.to_points([record], mapping, tz))
-        except KeyError as err:
-            raise ValueError(f"record {number} has no key {err.args[0]!r}") from None
-        except (ValueError, TypeError, OverflowError, OSError):
-            raise ValueError(
-                f"record {number}: {mapping['x']!r} is not a date"
-            ) from None
-        for name, ts, point in points:
-            if ts < oldest:
-                dropped += 1
-            else:
-                series.setdefault(name, {})[ts] = point
-    return series, dropped
 
 
 def _short(value: Any, scrub) -> Any:
@@ -84,37 +44,10 @@ async def _preview(hass: HomeAssistant, text: str, scrub) -> dict[str, Any]:
     if entry.state is not ConfigEntryState.LOADED:
         raise ValueError(f"connection {doc['connection']!r} is not loaded")
 
-    now = dt_util.utcnow()
-    cursor = doc.get("cursor", {})
-    how = cursor.get("format", "iso")
-    keep = document.check(doc, entry.data["url"])
-    oldest = int((now - timedelta(seconds=keep)).timestamp() * 1000)
-    sent = chart.since(cursor, None, now, keep)
-    tokens = {"cursor": sent, "now": chart.fmt(now, "iso" if how == "raw" else how)}
-    params = chart.fill(doc["params"], tokens)
-    payload = chart.fill(doc.get("payload"), tokens)
+    got = await coordinator.async_collect(hass, entry, doc)
+    series = got.series
 
-    data = await fetch.request(
-        hass,
-        entry,
-        doc["method"],
-        doc["resource"],
-        headers=doc["headers"],
-        params=params,
-        payload=payload,
-        timeout=doc["timeout"],
-    )
-    run = hass.async_add_executor_job
-    records = await run(chart.select, doc["select"], data)
-    if "jq" in doc:
-        records = await fetch.run_jq(hass, doc["jq"], records)
-    series, dropped = await run(
-        _points, records, doc["map"], oldest, dt_util.get_default_time_zone()
-    )
-    found = await run(chart.variables, doc["variables"], data)
-    newest = await run(_newest, cursor, data) if cursor else None
-
-    headers, query = fetch.merge(entry.data, doc["headers"], params)
+    headers, query = fetch.merge(entry.data, doc["headers"], got.params)
     own_headers, own_params = fetch.merge(entry.data, {}, {})
     request = {
         "method": doc["method"],
@@ -123,8 +56,8 @@ async def _preview(hass: HomeAssistant, text: str, scrub) -> dict[str, Any]:
         "params": query | dict.fromkeys(own_params, fetch.REDACTED),
         "timeout": doc["timeout"],
     }
-    if payload is not None:
-        request["payload"] = payload
+    if got.payload is not None:
+        request["payload"] = got.payload
 
     shown = {}
     for name, points in list(series.items())[:SHOWN_SERIES]:
@@ -135,7 +68,7 @@ async def _preview(hass: HomeAssistant, text: str, scrub) -> dict[str, Any]:
                 for ts in sorted(points)[-SHOWN:]
             ],
         }
-    values = {k: _short(v, scrub) for k, v in found.items()}
+    values = {k: _short(v, scrub) for k, v in got.variables.items()}
     chart_id = slugify(doc["name"])
     try:
         card = chart.build_card(
@@ -148,17 +81,17 @@ async def _preview(hass: HomeAssistant, text: str, scrub) -> dict[str, Any]:
             "chart_id": chart_id,
             "request": request,
             "records": {
-                "total": len(records),
-                "first": [_short(r, scrub) for r in records[:SHOWN]],
+                "total": len(got.records),
+                "first": [_short(r, scrub) for r in got.records[:SHOWN]],
             },
             "points": {
                 "total": sum(map(len, series.values())),
-                "dropped_older_than_keep": dropped,
+                "dropped_older_than_keep": got.dropped,
                 "series_total": len(series),
                 "series": shown,
             },
-            "cursor": {"sent": sent, "next": newest},
-            "keep": keep,
+            "cursor": {"sent": got.sent, "next": got.newest},
+            "keep": got.keep,
             "variables": values,
             "card": card,
         }
@@ -193,6 +126,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     db = hass.data[DATA_DB] = await Database.async_open(hass)
 
     async def close(event: Event) -> None:
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+            for chart_coordinator in entry.runtime_data.values():
+                await chart_coordinator.async_shutdown()
         await db.async_close()
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, close)
@@ -211,8 +147,30 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    scrub = fetch.scrubber(hass.config_entries.async_entries(DOMAIN))
+    coordinators = entry.runtime_data = {}
+    for chart_id, item in list(hass.data[DATA_CHARTS].data.items()):
+        try:
+            doc = document.parse(item["yaml"])
+        except ValueError:
+            continue  # the collection logged it when loading
+        if doc["connection"] != entry.unique_id:
+            continue
+        try:
+            document.check(doc, entry.data["url"])
+        except (HomeAssistantError, ValueError) as err:
+            _LOGGER.error(
+                "Chart %s skipped: %s", chart_id, scrub(str(err))[:SHOWN_CHARS]
+            )
+            continue
+        one = coordinator.ChartCoordinator(hass, entry, chart_id, item, doc)
+        one.data = await one.async_snapshot()
+        coordinators[chart_id] = one
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    for one in coordinators.values():
+        await one.async_start()
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    return True
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

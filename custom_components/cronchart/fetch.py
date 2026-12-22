@@ -5,7 +5,10 @@ import base64
 import json
 import math
 import re
+import time
 from contextlib import suppress
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 from urllib.parse import quote, quote_plus, unquote
 
 import aiohttp
@@ -33,8 +36,28 @@ class FetchError(HomeAssistantError):
     """A message that is safe to show once scrubbed."""
 
 
+class RateLimited(FetchError):
+    """HTTP 429; retry_after is in seconds, or None if the server gave none."""
+
+    def __init__(self, message: str, retry_after: float | None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 class JqSyntaxError(FetchError):
     """The chart's jq program does not compile."""
+
+
+def _retry_after(value: str) -> float | None:
+    if re.fullmatch(r"\s*[0-9]+\s*", value):
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        return max(0.0, when.timestamp() - time.time())
+    except (ValueError, TypeError, OverflowError):
+        return None
 
 
 def _basic(data) -> str:
@@ -173,7 +196,10 @@ async def request(
                 raise FetchError(f"HTTP 401 from {path}: reauthentication started")
             if status == 429:
                 after = response.headers.get("Retry-After", "not given")
-                raise FetchError(f"HTTP 429 from {path}, Retry-After: {after}")
+                raise RateLimited(
+                    f"HTTP 429 from {path}, Retry-After: {after}",
+                    _retry_after(after),
+                )
             if not 200 <= status < 300:
                 raise FetchError(f"HTTP {status} from {path}")
             async for chunk in response.content.iter_chunked(65536):

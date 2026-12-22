@@ -110,7 +110,7 @@ async def test_upsert_prune_and_queries(database):
     assert await database.async_series("c") == ["a", "b"]
     assert await database.async_count("c") == 3
     await database.async_reset_cursor("c")
-    assert (await database.async_state("c")).cursor is None
+    assert await database.async_state("c") == (None, None, {"v": "x"})
     assert await database.async_count("c") == 3
 
 
@@ -301,6 +301,7 @@ async def test_concurrent_creates_make_one_chart(hass):
         *(charts.async_create_item({"yaml": text}) for _ in range(2)),
         return_exceptions=True,
     )
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert list(charts.data) == ["api_usage"]
     assert any(isinstance(r, ValueError) for r in results)
 

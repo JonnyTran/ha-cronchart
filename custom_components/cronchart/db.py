@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 FILE = "cronchart.db"
+HOLD_TIMEOUT = 30
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS rows (chart TEXT, series TEXT, ts INTEGER,"
     " point TEXT, PRIMARY KEY (chart, series, ts)) WITHOUT ROWID",
@@ -19,7 +20,7 @@ SCHEMA = (
 
 class State(NamedTuple):
     cursor: Any
-    last_run: int
+    last_run: int | None
     variables: dict
 
 
@@ -49,6 +50,20 @@ class Database:
         self._hass = hass
         self._db = db
         self.lock = asyncio.Lock()
+        self._held = False
+
+    async def async_hold(self) -> None:
+        """Take the lock until release(), so that no write happens."""
+        if not self._held:
+            async with asyncio.timeout(HOLD_TIMEOUT):
+                await self.lock.acquire()
+            self._held = True
+
+    def release(self) -> None:
+        """Undo async_hold; does nothing if it failed or was never called."""
+        if self._held:
+            self._held = False
+            self.lock.release()
 
     @classmethod
     async def async_open(cls, hass: HomeAssistant) -> "Database":
@@ -154,7 +169,9 @@ class Database:
 
     async def async_reset_cursor(self, chart_id: str) -> None:
         await self._run(
-            self._query, "UPDATE state SET cursor = NULL WHERE chart = ?", chart_id
+            self._query,
+            "UPDATE state SET cursor = NULL, last_run = NULL WHERE chart = ?",
+            chart_id,
         )
 
     async def async_delete(self, chart_id: str) -> None:

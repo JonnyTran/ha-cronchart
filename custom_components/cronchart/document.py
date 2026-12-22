@@ -1,5 +1,6 @@
 """The chart document: its schema, its validation and its storage collection."""
 
+import logging
 import math
 from datetime import datetime, timedelta
 from typing import Any
@@ -7,15 +8,20 @@ from typing import Any
 import probatio
 import yaml
 from cronsim import CronSim, CronSimError
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import collection
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.util import slugify
 
 from . import chart, fetch
 from .const import DOMAIN, SHOWN_CHARS
 from .db import Database
+
+_LOGGER = logging.getLogger(__name__)
+
 
 def _scalar(value: Any) -> Any:
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
@@ -147,10 +153,15 @@ class ChartCollection(collection.DictStorageCollection):
 
     async def async_load(self) -> None:
         await super().async_load()
-        self._connections = {
-            chart_id: (_stored(item) or {}).get("connection")
-            for chart_id, item in self.data.items()
-        }
+        scrub = fetch.scrubber(self.hass.config_entries.async_entries(DOMAIN))
+        for chart_id, item in self.data.items():
+            try:
+                self._connections[chart_id] = parse(item["yaml"])["connection"]
+            except ValueError as err:
+                self._connections[chart_id] = None
+                _LOGGER.error(
+                    "Chart %s skipped: %s", chart_id, scrub(str(err))[:SHOWN_CHARS]
+                )
         # added after loading, so that loading reloads nothing
         self.async_add_listener(self._changed)
 
@@ -213,6 +224,9 @@ class ChartCollection(collection.DictStorageCollection):
         if change_type == collection.CHANGE_REMOVED:
             self._pending_cursor_reset.discard(chart_id)
             await self._db.async_delete(chart_id)
+            registry = er.async_get(self.hass)
+            if entity_id := registry.async_get_entity_id("sensor", DOMAIN, chart_id):
+                registry.async_remove(entity_id)
         else:
             self._connections[chart_id] = connection
             # after the new item is in place: see Database.async_save
@@ -220,6 +234,13 @@ class ChartCollection(collection.DictStorageCollection):
                 self._pending_cursor_reset.discard(chart_id)
                 await self._db.async_reset_cursor(chart_id)
         entries = self.hass.config_entries
+        if before and before != connection:
+            old = entries.async_entry_for_domain_unique_id(DOMAIN, before)
+            if old and old.state is ConfigEntryState.LOADED:
+                moved = old.runtime_data.get(chart_id)
+                # or the new entry could load first and find the entity id taken
+                if moved and moved.sensor:
+                    await moved.sensor.async_remove()
         for name in {before, connection} - {None}:
             if entry := entries.async_entry_for_domain_unique_id(DOMAIN, name):
                 entries.async_schedule_reload(entry.entry_id)
