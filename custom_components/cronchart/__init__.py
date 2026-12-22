@@ -153,7 +153,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         try:
             doc = document.parse(item["yaml"])
         except ValueError:
-            continue  # the collection logged it when loading
+            continue
         if doc["connection"] != entry.unique_id:
             continue
         try:

@@ -1,5 +1,3 @@
-"""Ticks, the cron timer, sensors and backups."""
-
 import asyncio
 import json
 import logging
@@ -16,7 +14,6 @@ from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
 )
-from test_preview import api  # noqa: F401 - the local HTTP server fixture
 
 from custom_components.cronchart import backup, coordinator, db, fetch
 from custom_components.cronchart.const import DATA_CHARTS, DATA_DB, DOMAIN
@@ -36,8 +33,6 @@ def _ago(**delta):
 
 
 class Usage:
-    """Records that the server filters by 'since', as a real API would."""
-
     def __init__(self, api):
         self.records = [{"date": _ago(hours=2), "tokens": 5}]
         self.meta = {"currency": "USD"}
@@ -56,7 +51,7 @@ class Usage:
 
 
 @pytest.fixture
-def usage(api):  # noqa: F811
+def usage(api):
     return Usage(api)
 
 
@@ -99,7 +94,7 @@ async def _settle(hass):
     await hass.async_block_till_done(wait_background_tasks=True)
 
 
-async def _start(hass, api, **changes):  # noqa: F811
+async def _start(hass, api, **changes):
     entry = _connection(hass, api.url)
     assert await async_setup_component(hass, DOMAIN, {})
     await _create(hass, **changes)
@@ -136,7 +131,7 @@ def _attributes(hass):
     return hass.states.get(ENTITY).attributes
 
 
-async def test_first_tick_and_second_tick_sends_the_cursor(hass, api, usage):  # noqa: F811
+async def test_first_tick_and_second_tick_sends_the_cursor(hass, api, usage):
     entry = await _start(
         hass, api, cursor={"select": "$.data[*].date", "lag": "1h"}
     )
@@ -158,7 +153,7 @@ async def test_first_tick_and_second_tick_sends_the_cursor(hass, api, usage):  #
     assert sent == datetime.fromisoformat(state.cursor) - timedelta(hours=1)
 
 
-async def test_partial_day_is_refetched(hass, api, usage):  # noqa: F811
+async def test_partial_day_is_refetched(hass, api, usage):
     day = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%d")
     usage.records = [{"date": f"{day}T01:00:00+00:00", "tokens": 5}]
     entry = await _start(
@@ -175,7 +170,7 @@ async def test_partial_day_is_refetched(hass, api, usage):  # noqa: F811
     assert await _rows(hass) == [12]
 
 
-async def test_epoch_cursor_sent_as_text_by_the_api(hass, api):  # noqa: F811
+async def test_epoch_cursor_sent_as_text_by_the_api(hass, api):
     now = int(datetime.now(UTC).timestamp())
     api.reply = lambda request: web.json_response(
         {"data": [{"date": now - 60, "tokens": 1, "at": str(now - 60)}]}
@@ -188,7 +183,7 @@ async def test_epoch_cursor_sent_as_text_by_the_api(hass, api):  # noqa: F811
 
 
 async def test_failure_keeps_everything_and_logs_once(
-    hass, api, usage, caplog, monkeypatch  # noqa: F811
+    hass, api, usage, caplog, monkeypatch
 ):
     entry = await _start(hass, api)
     before, shown = await _state(hass), hass.states.get(ENTITY)
@@ -218,7 +213,7 @@ async def test_failure_keeps_everything_and_logs_once(
     assert SECRET not in caplog.text
 
 
-async def test_failed_jq_or_bad_record_saves_nothing(hass, api, usage):  # noqa: F811
+async def test_failed_jq_or_bad_record_saves_nothing(hass, api, usage):
     entry = await _start(hass, api)
     before = await _state(hass)
     usage.records.append({"date": _ago(minutes=1)})
@@ -228,7 +223,7 @@ async def test_failed_jq_or_bad_record_saves_nothing(hass, api, usage):  # noqa:
     assert entry.runtime_data["api_usage"].last_update_success is False
 
 
-async def test_secrets_are_scrubbed_from_attributes(hass, api, usage, caplog):  # noqa: F811
+async def test_secrets_are_scrubbed_from_attributes(hass, api, usage, caplog):
     await _start(
         hass,
         api,
@@ -242,7 +237,7 @@ async def test_secrets_are_scrubbed_from_attributes(hass, api, usage, caplog):  
     assert SECRET not in caplog.text
 
 
-async def test_401_starts_reauth_and_saves_nothing(hass, api):  # noqa: F811
+async def test_401_starts_reauth_and_saves_nothing(hass, api):
     api.reply = lambda request: web.Response(status=401)
     await _start(hass, api)
     assert await _state(hass) is None
@@ -251,7 +246,7 @@ async def test_401_starts_reauth_and_saves_nothing(hass, api):  # noqa: F811
     assert [f["context"]["source"] for f in flows] == ["reauth"]
 
 
-async def test_prune_at_keep(hass, api, usage):  # noqa: F811
+async def test_prune_at_keep(hass, api, usage):
     usage.records = [
         {"date": _ago(days=3), "tokens": 1},
         {"date": _ago(hours=1), "tokens": 2},
@@ -263,7 +258,7 @@ async def test_prune_at_keep(hass, api, usage):  # noqa: F811
     assert await _rows(hass) == [2]
 
 
-async def test_edits(hass, api, usage):  # noqa: F811
+async def test_edits(hass, api, usage):
     await _start(hass, api)
     state = await _state(hass)
     await _edit(hass, cron="0 0 2 1 *", name="Renamed", card={"graph_span": "7d"})
@@ -277,7 +272,7 @@ async def test_edits(hass, api, usage):  # noqa: F811
     assert await _rows(hass) == [5]
 
 
-async def test_reset_refetches_even_if_the_new_request_fails(hass, api, usage):  # noqa: F811
+async def test_reset_refetches_even_if_the_new_request_fails(hass, api, usage):
     await _start(hass, api)
     api.reply = lambda request: web.Response(status=500)
     await _edit(hass, resource="/other")
@@ -288,7 +283,7 @@ async def test_reset_refetches_even_if_the_new_request_fails(hass, api, usage): 
 
 
 @pytest.mark.parametrize(("hours", "requests"), [(72, 1), (0, 0)])
-async def test_catch_up_once(hass, api, usage, hours, requests):  # noqa: F811
+async def test_catch_up_once(hass, api, usage, hours, requests):
     entry = await _start(hass, api, cron="0 * * * *")
     assert await hass.config_entries.async_unload(entry.entry_id)
     last_run = int((datetime.now(UTC) - timedelta(hours=hours)).timestamp())
@@ -299,7 +294,7 @@ async def test_catch_up_once(hass, api, usage, hours, requests):  # noqa: F811
     assert len(usage.since) == requests
 
 
-async def test_restart_keeps_rows_and_revision(hass, api, usage):  # noqa: F811
+async def test_restart_keeps_rows_and_revision(hass, api, usage):
     entry = await _start(hass, api)
     before = hass.states.get(ENTITY)
     assert await hass.config_entries.async_unload(entry.entry_id)
@@ -314,7 +309,7 @@ async def test_restart_keeps_rows_and_revision(hass, api, usage):  # noqa: F811
     assert await _rows(hass) == [5]
 
 
-async def test_revision(hass, api, usage):  # noqa: F811
+async def test_revision(hass, api, usage):
     entry = await _start(
         hass, api, map={"x": "date", "y": "tokens", "split_by": "model"}, jq=
         'map(.model //= "a")'
@@ -339,7 +334,7 @@ async def test_revision(hass, api, usage):  # noqa: F811
     assert _attributes(hass)["revision"] != variables
 
 
-async def test_cron_fires_and_schedules_the_next(hass, api, usage, freezer):  # noqa: F811
+async def test_cron_fires_and_schedules_the_next(hass, api, usage, freezer):
     freezer.move_to("2026-12-22T10:00:30+00:00")
     usage.records = []
     await _start(hass, api, cron="*/15 * * * *")
@@ -355,10 +350,8 @@ async def test_cron_fires_and_schedules_the_next(hass, api, usage, freezer):  # 
 @pytest.mark.parametrize(
     ("cron", "start", "expected"),
     [
-        # 02:30 does not exist on 2027-03-14: it runs once, at 03:00
         ("30 2 * * *", "2027-03-13T03:00-08:00",
          ["2027-03-14T03:00-07:00", "2027-03-15T02:30-07:00"]),
-        # 01:30 happens twice on 2026-11-01: it runs once
         ("30 1 * * *", "2026-11-01T00:00-07:00",
          ["2026-11-01T01:30-07:00", "2026-11-02T01:30-08:00"]),
         ("*/30 * * * *", "2026-11-01T01:00-07:00",
@@ -366,6 +359,7 @@ async def test_cron_fires_and_schedules_the_next(hass, api, usage, freezer):  # 
           "2026-11-01T01:30-08:00", "2026-11-01T02:00-08:00"]),
         ("0 9 * * *", "2026-12-22T16:00+00:00", ["2026-12-22T09:00-08:00"]),
     ],
+    ids=["skipped-hour", "repeated-hour-daily", "repeated-hour-interval", "plain"],
 )
 async def test_dst(hass, cron, start, expected):
     await hass.config.async_set_time_zone("America/Los_Angeles")
@@ -407,7 +401,7 @@ async def _after(hass, freezer, seconds):
         ("9" * 400, YEARLY, 0),
     ],
 )
-async def test_429_retries_once(hass, api, freezer, header, cron, retries):  # noqa: F811
+async def test_429_retries_once(hass, api, freezer, header, cron, retries):
     freezer.move_to("2026-12-22T10:30:00+00:00")
     if header == "date":
         header = format_datetime(datetime(2026, 12, 22, 10, 30, 30, tzinfo=UTC), True)
@@ -430,7 +424,7 @@ def test_retry_after():
 
 
 async def test_unload_cancels_the_running_tick_and_timers(
-    hass, api, usage, freezer  # noqa: F811
+    hass, api, usage, freezer
 ):
     freezer.move_to("2026-12-22T10:00:30+00:00")
     arrived, release = asyncio.Event(), asyncio.Event()
@@ -455,7 +449,7 @@ async def test_unload_cancels_the_running_tick_and_timers(
     assert await _state(hass) is None
 
 
-async def test_stop_cancels_timers(hass, api, usage, freezer):  # noqa: F811
+async def test_stop_cancels_timers(hass, api, usage, freezer):
     freezer.move_to("2026-12-22T10:00:30+00:00")
     await _start(hass, api, cron="*/15 * * * *")
     hass.bus.async_fire("homeassistant_stop")
@@ -464,7 +458,7 @@ async def test_stop_cancels_timers(hass, api, usage, freezer):  # noqa: F811
     assert len(usage.since) == 1
 
 
-async def test_ticks_do_not_overlap(hass, api, usage):  # noqa: F811
+async def test_ticks_do_not_overlap(hass, api, usage):
     entry = await _start(hass, api)
     active, most = 0, 0
 
@@ -483,11 +477,10 @@ async def test_ticks_do_not_overlap(hass, api, usage):  # noqa: F811
 
 
 @pytest.mark.parametrize("change", ["delete", "edit"])
-async def test_stale_tick_is_dropped(hass, api, usage, change, monkeypatch):  # noqa: F811
+async def test_stale_tick_is_dropped(hass, api, usage, change, monkeypatch):
     entry = await _start(hass, api)
     one = entry.runtime_data["api_usage"]
     before = await _state(hass)
-    # keep the old coordinator alive past the change
     monkeypatch.setattr(hass.config_entries, "async_schedule_reload", lambda _: None)
     arrived, release = asyncio.Event(), asyncio.Event()
 
@@ -513,7 +506,7 @@ async def test_stale_tick_is_dropped(hass, api, usage, change, monkeypatch):  # 
     assert len(api.seen) == 2
 
 
-async def test_delete_removes_rows_and_sensor(hass, api, usage):  # noqa: F811
+async def test_delete_removes_rows_and_sensor(hass, api, usage):
     await _start(hass, api)
     await hass.data[DATA_CHARTS].async_delete_item("api_usage")
     await _settle(hass)
@@ -523,7 +516,7 @@ async def test_delete_removes_rows_and_sensor(hass, api, usage):  # noqa: F811
 
 
 @pytest.mark.parametrize("order", [("my_api", "second"), ("second", "my_api")])
-async def test_move_keeps_one_sensor(hass, api, usage, order, caplog):  # noqa: F811
+async def test_move_keeps_one_sensor(hass, api, usage, order, caplog):
     entries = {name: _connection(hass, api.url, name) for name in order}
     assert await async_setup_component(hass, DOMAIN, {})
     await _create(hass)
@@ -540,7 +533,7 @@ async def test_move_keeps_one_sensor(hass, api, usage, order, caplog):  # noqa: 
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
 
 
-async def test_broken_charts_are_skipped(hass, api, usage, hass_storage, caplog):  # noqa: F811
+async def test_broken_charts_are_skipped(hass, api, usage, hass_storage, caplog):
     hass_storage["cronchart.charts"] = {
         "version": 1,
         "key": "cronchart.charts",
@@ -565,7 +558,7 @@ async def test_broken_charts_are_skipped(hass, api, usage, hass_storage, caplog)
     )
 
 
-async def test_backup_holds_writes(hass, api, usage):  # noqa: F811
+async def test_backup_holds_writes(hass, api, usage):
     entry = await _start(hass, api)
     before = await _state(hass)
     database = hass.data[DATA_DB]
@@ -581,7 +574,7 @@ async def test_backup_holds_writes(hass, api, usage):  # noqa: F811
     assert not database.lock.locked()
 
 
-async def test_post_backup_is_safe_without_pre(hass, api, usage, monkeypatch):  # noqa: F811
+async def test_post_backup_is_safe_without_pre(hass, api, usage, monkeypatch):
     await backup.async_pre_backup(hass)
     await backup.async_post_backup(hass)
     await _start(hass, api)

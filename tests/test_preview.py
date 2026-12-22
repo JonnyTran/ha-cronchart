@@ -9,7 +9,6 @@ from urllib.parse import quote, quote_plus
 
 import pytest
 from aiohttp import web
-from aiohttp.test_utils import TestServer
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -27,46 +26,6 @@ TOKEN = "tok-123456"
 @pytest.fixture(autouse=True)
 def _enable(enable_custom_integrations, socket_enabled):
     pass
-
-
-def _ago(hours):
-    return (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
-
-
-def _usage(request):
-    return web.json_response(
-        {
-            "data": [
-                {"date": _ago(2), "tokens": 5, "model": "a"},
-                {"date": _ago(1), "tokens": 7, "model": "b"},
-                {"date": _ago(999), "tokens": 1, "model": "a"},
-            ],
-            "meta": {"currency": "USD"},
-        }
-    )
-
-
-class Api:
-    def __init__(self):
-        self.seen = []
-        self.reply = _usage
-
-    async def handle(self, request):
-        self.seen.append((request, await request.read()))
-        result = self.reply(request)
-        return await result if asyncio.iscoroutine(result) else result
-
-
-@pytest.fixture
-async def api(socket_enabled):
-    api = Api()
-    app = web.Application()
-    app.router.add_route("*", "/{path:.*}", api.handle)
-    server = TestServer(app, host="127.0.0.1")
-    await server.start_server()
-    api.url = str(server.make_url("/v1"))
-    yield api
-    await server.close()
 
 
 async def _connect(hass, url, *, load=True, **data):
