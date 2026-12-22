@@ -1,0 +1,16 @@
+{
+  "domain": "cronchart",
+  "name": "Cronchart",
+  "codeowners": [
+    "@JonnyTran"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/JonnyTran/ha-cronchart",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/JonnyTran/ha-cronchart/issues",
+  "requirements": [
+    "jsonpath-rfc9535==2.2.0"
+  ],
+  "version": "0.1.0"
+}
