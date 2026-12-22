@@ -4,6 +4,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
+from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
+from pytest_homeassistant_custom_component.common import mock_component
 
 
 @pytest.fixture(autouse=True)
@@ -12,6 +14,15 @@ def _database(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "custom_components.cronchart.db.FILE", str(tmp_path / "cronchart.db")
     )
+
+
+@pytest.fixture(autouse=True)
+def _frontend(request):
+    # the real one needs the home-assistant-frontend package
+    if "hass" in request.fixturenames:
+        hass = request.getfixturevalue("hass")
+        mock_component(hass, "frontend")
+        hass.data[DATA_EXTRA_MODULE_URL] = set()
 
 
 def _ago(hours):

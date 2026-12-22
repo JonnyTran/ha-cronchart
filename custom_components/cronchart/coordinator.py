@@ -16,6 +16,7 @@ from homeassistant.util import dt as dt_util
 
 from . import chart, document, fetch
 from .const import DATA_CHARTS, DATA_DB, DOMAIN, SHOWN_CHARS
+from .db import Database, State
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -125,6 +126,17 @@ class Snapshot(NamedTuple):
     revision: str
 
 
+async def async_stored(
+    db: Database, chart_id: str, text: str
+) -> tuple[State | None, list[str], str]:
+    """A chart's stored state and series names, and the revision cards watch."""
+    state = await db.async_state(chart_id)
+    names = await db.async_series(chart_id)
+    stored = [text, names, state.variables if state else {}]
+    digest = hashlib.sha256(json.dumps(stored, sort_keys=True).encode())
+    return state, names, digest.hexdigest()[:12]
+
+
 class ChartCoordinator(DataUpdateCoordinator[Snapshot]):
     """One chart. It has no interval: cron, catch-up and retry refresh it."""
 
@@ -203,18 +215,13 @@ class ChartCoordinator(DataUpdateCoordinator[Snapshot]):
 
     async def async_snapshot(self) -> Snapshot:
         db = self.hass.data[DATA_DB]
-        state = await db.async_state(self.chart_id)
-        stored = [
-            self._item["yaml"],
-            await db.async_series(self.chart_id),
-            state.variables if state else {},
-        ]
+        state, _, revision = await async_stored(db, self.chart_id, self._item["yaml"])
         scrub = fetch.scrubber(self.hass.config_entries.async_entries(DOMAIN))
         return Snapshot(
             state.last_run if state else None,
             scrub(state.cursor) if state else None,
             await db.async_count(self.chart_id),
-            hashlib.sha256(json.dumps(stored, sort_keys=True).encode()).hexdigest()[:12],
+            revision,
         )
 
     async def _async_update_data(self) -> Snapshot:

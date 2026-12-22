@@ -1,11 +1,16 @@
 {
   "domain": "cronchart",
   "name": "Cronchart",
+  "categories": [
+    "productivity_information"
+  ],
   "codeowners": [
     "@JonnyTran"
   ],
   "config_flow": true,
   "dependencies": [
+    "frontend",
+    "http",
     "websocket_api"
   ],
   "documentation": "https://github.com/JonnyTran/ha-cronchart",
@@ -13,7 +18,6 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/JonnyTran/ha-cronchart/issues",
   "requirements": [
-    "cronsim>=2.7",
     "jsonpath-rfc9535==2.2.0"
   ],
   "version": "0.1.0"

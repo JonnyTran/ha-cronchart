@@ -2,17 +2,22 @@
 
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 import probatio
 from homeassistant.components import websocket_api
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import collection
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 from homeassistant.util import slugify
 
 from . import chart, coordinator, document, fetch
@@ -25,6 +30,8 @@ _LOGGER = logging.getLogger(__name__)
 
 SHOWN = 5
 SHOWN_SERIES = 20
+CARD = "cronchart-card.js"
+CARD_URL = f"/{DOMAIN}/{CARD}"
 
 
 def _short(value: Any, scrub) -> Any:
@@ -98,28 +105,127 @@ async def _preview(hass: HomeAssistant, text: str, scrub) -> dict[str, Any]:
     )
 
 
-@websocket_api.websocket_command(
-    {
-        probatio.Required("type"): "cronchart/preview",
-        probatio.Required("yaml"): str,
-    }
-)
-@websocket_api.require_admin
-@websocket_api.async_response
-async def websocket_preview(
-    hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-) -> None:
-    """Run a chart document once without saving anything."""
-    scrub = fetch.scrubber(hass.config_entries.async_entries(DOMAIN))
+def _stored_chart(hass: HomeAssistant, chart_id: str) -> tuple[str, dict]:
+    """The YAML text and document of a chart whose connection still exists."""
+    item = hass.data[DATA_CHARTS].data.get(chart_id)
+    if item is None:
+        raise ValueError(f"unknown chart {chart_id!r}")
+    doc = document.parse(item["yaml"])
+    # without the entry its secrets cannot be scrubbed from the stored data
+    if not hass.config_entries.async_entry_for_domain_unique_id(
+        DOMAIN, doc["connection"]
+    ):
+        raise ValueError(f"connection {doc['connection']!r} was removed")
+    return item["yaml"], doc
+
+
+def _series(names: list[str], scrub) -> dict[str, str]:
+    """Map the names a card may show to the stored ones."""
+    shown: dict[str, str] = {}
+    for name in names:
+        alias, number = scrub(name), 1
+        while alias in shown:
+            number += 1
+            alias = f"{scrub(name)} {number}"
+        shown[alias] = name
+    return shown
+
+
+async def _card(hass: HomeAssistant, msg: dict, scrub) -> dict[str, Any]:
+    chart_id = msg["chart"]
+    text, doc = _stored_chart(hass, chart_id)
+    entity = er.async_get(hass).async_get_entity_id("sensor", DOMAIN, chart_id)
+    if entity is None:
+        raise ValueError(
+            f"chart {chart_id!r} has no sensor yet: is its connection loaded?"
+        )
+    state, names, revision = await coordinator.async_stored(
+        hass.data[DATA_DB], chart_id, text
+    )
+    # scrub the parts, not the result: a secret must not rewrite the generated code
     try:
-        result = await _preview(hass, msg["yaml"], scrub)
-    except (HomeAssistantError, ValueError) as err:
-        raise HomeAssistantError(scrub(str(err))[:SHOWN_CHARS]) from None
-    except Exception as err:  # noqa: BLE001 - a traceback could show secrets
-        raise HomeAssistantError(f"preview failed: {type(err).__name__}") from None
-    connection.send_result(msg["id"], result)
+        card = chart.build_card(
+            chart_id,
+            doc | {"card": scrub(doc["card"])},
+            entity,
+            list(_series(names, scrub)),
+            scrub(state.variables if state else {}),
+        )
+    except (TypeError, KeyError, AttributeError) as err:
+        raise ValueError(f"invalid card: {type(err).__name__}") from None
+    return {"entity": entity, "revision": revision, "card": card}
+
+
+async def _rows(hass: HomeAssistant, msg: dict, scrub) -> list:
+    chart_id, wanted = msg["chart"], str(msg["series"])
+    _stored_chart(hass, chart_id)
+    db = hass.data[DATA_DB]
+    name = _series(await db.async_series(chart_id), scrub).get(wanted)
+    if name is None:
+        return []
+    points = []
+    for ts, stored in await db.async_rows(chart_id, name, msg["start"], msg["end"]):
+        value, *label = json.loads(stored)
+        points.append([ts, scrub(value), *map(scrub, label)])
+    return points
+
+
+def _command(run, schema: dict, *decorators):
+    """A websocket command whose result and errors never show secrets."""
+
+    async def handle(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        scrub = fetch.scrubber(hass.config_entries.async_entries(DOMAIN))
+        try:
+            result = await run(hass, msg, scrub)
+        except (HomeAssistantError, ValueError) as err:
+            raise HomeAssistantError(scrub(str(err))[:SHOWN_CHARS]) from None
+        except Exception as err:  # noqa: BLE001 - a traceback could show secrets
+            name = msg["type"].partition("/")[2]
+            raise HomeAssistantError(f"{name} failed: {type(err).__name__}") from None
+        connection.send_result(msg["id"], result)
+
+    handle = websocket_api.async_response(handle)
+    for decorator in decorators:
+        handle = decorator(handle)
+    return websocket_api.websocket_command(schema)(handle)
+
+
+async def _run_preview(hass: HomeAssistant, msg: dict, scrub) -> dict[str, Any]:
+    """Run a chart document once without saving anything."""
+    return await _preview(hass, msg["yaml"], scrub)
+
+
+COMMANDS = (
+    _command(
+        _run_preview,
+        {
+            probatio.Required("type"): "cronchart/preview",
+            probatio.Required("yaml"): str,
+        },
+        websocket_api.require_admin,
+    ),
+    _command(
+        _card,
+        {
+            probatio.Required("type"): "cronchart/card",
+            probatio.Required("chart"): str,
+        },
+    ),
+    _command(
+        _rows,
+        {
+            probatio.Required("type"): "cronchart/rows",
+            probatio.Required("chart"): str,
+            probatio.Required("series"): probatio.Any(str, int, float, None),
+            probatio.Required("start"): probatio.Any(int, float),
+            probatio.Required("end"): probatio.Any(int, float),
+        },
+    ),
+)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -142,7 +248,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         {probatio.Required("yaml"): str},
         admin_only=True,
     ).async_setup(hass)
-    websocket_api.async_register_command(hass, websocket_preview)
+    for command in COMMANDS:
+        websocket_api.async_register_command(hass, command)
+    version = (await async_get_integration(hass, DOMAIN)).version
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(CARD_URL, str(Path(__file__).parent / CARD), False)]
+    )
+    add_extra_js_url(hass, f"{CARD_URL}?v={version}")
     return True
 
 
