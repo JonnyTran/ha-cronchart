@@ -190,7 +190,6 @@ async def test_yaml_tags_refused(hass, api, preview, tag):
         ({"map": {"y": "tokens"}}, "map"),
         ({"params": {"a": True}}, "params"),
         ({"timeout": 0}, "timeout"),
-        ({"timeout": float("inf")}, "timeout"),
         ({"method": "DELETE"}, "method"),
         ({"payload": "x"}, "POST"),
         ({"headers": {"host": "evil"}}, "Host"),
@@ -211,6 +210,11 @@ async def test_not_a_mapping_and_syntax(hass, api, preview):
     await _connect(hass, api.url)
     assert "invalid chart" in await _error(preview, "just text")
     assert "bad YAML at line" in await _error(preview, "a: [")
+
+
+async def test_infinite_timeout_refused(hass, api, preview):
+    await _connect(hass, api.url)
+    assert "seconds above 0" in await _error(preview, "timeout: .inf")
 
 
 async def test_unloaded_connection(hass, api, preview):
