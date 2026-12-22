@@ -130,7 +130,6 @@ def check(doc: dict, url: str) -> float:
 
 
 def _stored(item: dict) -> dict | None:
-    """The document of a saved chart, or None if it no longer parses."""
     try:
         return parse(item["yaml"])
     except ValueError:
@@ -144,7 +143,7 @@ class ChartCollection(collection.DictStorageCollection):
         super().__init__(Store(hass, 1, f"{DOMAIN}.charts"))
         self._db = db
         self._connections: dict[str, str | None] = {}
-        self._reset: set[str] = set()
+        self._pending_cursor_reset: set[str] = set()
 
     async def async_load(self) -> None:
         await super().async_load()
@@ -156,7 +155,6 @@ class ChartCollection(collection.DictStorageCollection):
         self.async_add_listener(self._changed)
 
     async def _validate(self, text: str, item: dict | None) -> dict:
-        """Return the document; raise ValueError with a message safe to show."""
         entries = self.hass.config_entries
         scrub = fetch.scrubber(entries.async_entries(DOMAIN))
         try:
@@ -201,26 +199,25 @@ class ChartCollection(collection.DictStorageCollection):
     async def _update_data(self, item: dict, update_data: dict) -> dict:
         chart_id = item["id"]
         doc = await self._validate(update_data["yaml"], item)
-        # deleted or changed while validating
         if (current := self.data.get(chart_id)) is None:
             raise collection.ItemNotFound(chart_id)
         self._check_name(doc["name"], chart_id)
         old = _stored(current)
         if old is None or chart.needs_reset(old, doc):
-            self._reset.add(chart_id)
+            self._pending_cursor_reset.add(chart_id)
         return current | update_data
 
     async def _changed(self, change_type: str, chart_id: str, item: dict) -> None:
         connection = (_stored(item) or {}).get("connection")
         before = self._connections.pop(chart_id, None)
         if change_type == collection.CHANGE_REMOVED:
-            self._reset.discard(chart_id)
+            self._pending_cursor_reset.discard(chart_id)
             await self._db.async_delete(chart_id)
         else:
             self._connections[chart_id] = connection
             # after the new item is in place: see Database.async_save
-            if chart_id in self._reset:
-                self._reset.discard(chart_id)
+            if chart_id in self._pending_cursor_reset:
+                self._pending_cursor_reset.discard(chart_id)
                 await self._db.async_reset_cursor(chart_id)
         entries = self.hass.config_entries
         for name in {before, connection} - {None}:

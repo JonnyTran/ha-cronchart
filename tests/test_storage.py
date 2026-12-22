@@ -285,7 +285,6 @@ async def test_name_collision(hass, send):
     await send("create", yaml=_yaml(name="Second"))
     reply = await send("update", chart_id="second", yaml=_yaml())
     assert "already exists" in reply["error"]["message"]
-    # a renamed chart holds both its id and its new name
     await send("update", chart_id="api_usage", yaml=_yaml(name="Third"))
     for name in ("Third", "API usage"):
         reply = await send("create", yaml=_yaml(name=name))
