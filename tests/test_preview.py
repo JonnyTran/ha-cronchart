@@ -199,6 +199,7 @@ async def test_yaml_tags_refused(hass, api, preview, tag):
         ({"card": {"series": "x"}}, "invalid card"),
         ({"card": {"range_selector": {}}}, "set 'keep'"),
         ({"select": "$["}, "bad JSONPath"),
+        ({"cron": "daily"}, "cron"),
     ],
 )
 async def test_invalid_document(hass, api, preview, changes, message):
@@ -418,9 +419,10 @@ async def test_parsing_runs_off_the_event_loop(hass, api, preview, monkeypatch):
             threads.append(threading.current_thread())
         return loads(data, *args, **kwargs)
 
-    def spy_select(*args):
-        threads.append(threading.current_thread())
-        return select(*args)
+    def spy_select(path, data):
+        if data:  # validation compiles the path against {} on the loop
+            threads.append(threading.current_thread())
+        return select(path, data)
 
     monkeypatch.setattr(json, "loads", spy_loads)
     monkeypatch.setattr(chart, "select", spy_select)

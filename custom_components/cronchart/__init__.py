@@ -1,116 +1,29 @@
 """Chart any HTTP API, polled on a cron schedule."""
 
 import json
-import math
 from datetime import timedelta
 from typing import Any
 
 import probatio
-import yaml
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import collection
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
-from . import chart, fetch
-from .const import DOMAIN
+from . import chart, document, fetch
+from .const import DATA_CHARTS, DATA_DB, DOMAIN, SHOWN_CHARS
+from .db import Database
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 SHOWN = 5
 SHOWN_SERIES = 20
-SHOWN_CHARS = 2000
-
-
-def _scalar(value: Any) -> Any:
-    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
-        raise probatio.Invalid("expected text or a number")
-    return value
-
-
-def _timeout(value: Any) -> float:
-    if (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and 0 < value < math.inf
-    ):
-        return value
-    raise probatio.Invalid("expected seconds above 0")
-
-
-CHART_SCHEMA = probatio.Schema(
-    {
-        probatio.Required("name"): str,
-        probatio.Required("connection"): str,
-        probatio.Required("resource"): str,
-        probatio.Optional("method", default="GET"): probatio.In(["GET", "POST"]),
-        probatio.Optional("params", default=dict): {
-            str: probatio.Any(_scalar, [_scalar])
-        },
-        probatio.Optional("payload"): probatio.Any(dict, str),
-        probatio.Optional("headers", default=dict): {str: _scalar},
-        probatio.Optional("timeout", default=10): _timeout,
-        probatio.Required("cron"): str,
-        probatio.Optional("cursor"): {
-            probatio.Required("select"): str,
-            probatio.Optional("format"): probatio.In(["iso", "date", "s", "ms", "raw"]),
-            probatio.Optional("lag"): str,
-            probatio.Optional("align"): probatio.In(["hour", "day"]),
-            probatio.Optional("initial_value"): _scalar,
-        },
-        probatio.Required("select"): str,
-        probatio.Optional("jq"): str,
-        probatio.Required("map"): {
-            probatio.Required("x"): str,
-            probatio.Required("y"): probatio.Any(
-                str, [str], {str: probatio.Any(str, [str])}
-            ),
-            probatio.Optional("split_by"): str,
-            probatio.Optional("label"): str,
-        },
-        probatio.Optional("variables", default=dict): {str: str},
-        probatio.Required("card"): dict,
-        probatio.Optional("keep"): str,
-    }
-)
-
-
-class _Loader(yaml.SafeLoader):
-    pass
-
-
-_Loader.yaml_implicit_resolvers = {
-    first: [r for r in resolvers if r[0] != "tag:yaml.org,2002:timestamp"]
-    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
-}
-
-
-def _parse(text: str) -> dict[str, Any]:
-    try:
-        document = yaml.load(text, Loader=_Loader)
-    except yaml.MarkedYAMLError as err:
-        line = f" at line {err.problem_mark.line + 1}" if err.problem_mark else ""
-        raise ValueError(f"bad YAML{line}: {err.problem}") from None
-    except (yaml.YAMLError, ValueError) as err:
-        raise ValueError(f"bad YAML: {type(err).__name__}") from None
-    try:
-        doc = CHART_SCHEMA(document)
-    except probatio.Invalid as err:
-        raise ValueError(f"invalid chart: {err}") from None
-    if slugify(doc["name"]) in ("", "unknown"):
-        raise ValueError("invalid chart: 'name' needs letters or digits")
-    if doc["method"] == "GET" and "payload" in doc:
-        raise ValueError("invalid chart: 'payload' needs method: POST")
-    cursor = doc.get("cursor", {})
-    if cursor.get("format") == "raw" and "initial_value" not in cursor:
-        raise ValueError("invalid chart: cursor format raw needs 'initial_value'")
-    if any(k.lower() == "host" for k in doc["headers"]):
-        raise ValueError("invalid chart: the Host header cannot be set")
-    return doc
 
 
 def _newest(cursor: dict, data: Any) -> Any:
@@ -162,7 +75,7 @@ def _short(value: Any, scrub) -> Any:
 
 
 async def _preview(hass: HomeAssistant, text: str, scrub) -> dict[str, Any]:
-    doc = _parse(text)
+    doc = document.parse(text)
     entry = hass.config_entries.async_entry_for_domain_unique_id(
         DOMAIN, doc["connection"]
     )
@@ -174,12 +87,9 @@ async def _preview(hass: HomeAssistant, text: str, scrub) -> dict[str, Any]:
     now = dt_util.utcnow()
     cursor = doc.get("cursor", {})
     how = cursor.get("format", "iso")
-    try:
-        keep = chart.keep_seconds(doc)
-        oldest = int((now - timedelta(seconds=keep)).timestamp() * 1000)
-        sent = chart.since(cursor, None, now, keep)
-    except (TypeError, KeyError, AttributeError, OverflowError) as err:
-        raise ValueError(f"invalid card or keep: {type(err).__name__}") from None
+    keep = document.check(doc, entry.data["url"])
+    oldest = int((now - timedelta(seconds=keep)).timestamp() * 1000)
+    sent = chart.since(cursor, None, now, keep)
     tokens = {"cursor": sent, "now": chart.fmt(now, "iso" if how == "raw" else how)}
     params = chart.fill(doc["params"], tokens)
     payload = chart.fill(doc.get("payload"), tokens)
@@ -280,6 +190,22 @@ async def websocket_preview(
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    db = hass.data[DATA_DB] = await Database.async_open(hass)
+
+    async def close(event: Event) -> None:
+        await db.async_close()
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, close)
+    charts = hass.data[DATA_CHARTS] = document.ChartCollection(hass, db)
+    await charts.async_load()
+    collection.DictStorageCollectionWebsocket(
+        charts,
+        f"{DOMAIN}/charts",
+        "chart",
+        {probatio.Required("yaml"): str},
+        {probatio.Required("yaml"): str},
+        admin_only=True,
+    ).async_setup(hass)
     websocket_api.async_register_command(hass, websocket_preview)
     return True
 

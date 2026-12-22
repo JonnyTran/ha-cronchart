@@ -1,0 +1,228 @@
+"""The chart document: its schema, its validation and its storage collection."""
+
+import math
+from datetime import datetime, timedelta
+from typing import Any
+
+import probatio
+import yaml
+from cronsim import CronSim, CronSimError
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import collection
+from homeassistant.helpers.storage import Store
+from homeassistant.util import slugify
+
+from . import chart, fetch
+from .const import DOMAIN, SHOWN_CHARS
+from .db import Database
+
+def _scalar(value: Any) -> Any:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise probatio.Invalid("expected text or a number")
+    return value
+
+
+def _timeout(value: Any) -> float:
+    if (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and 0 < value < math.inf
+    ):
+        return value
+    raise probatio.Invalid("expected seconds above 0")
+
+
+CHART_SCHEMA = probatio.Schema(
+    {
+        probatio.Required("name"): str,
+        probatio.Required("connection"): str,
+        probatio.Required("resource"): str,
+        probatio.Optional("method", default="GET"): probatio.In(["GET", "POST"]),
+        probatio.Optional("params", default=dict): {
+            str: probatio.Any(_scalar, [_scalar])
+        },
+        probatio.Optional("payload"): probatio.Any(dict, str),
+        probatio.Optional("headers", default=dict): {str: _scalar},
+        probatio.Optional("timeout", default=10): _timeout,
+        probatio.Required("cron"): str,
+        probatio.Optional("cursor"): {
+            probatio.Required("select"): str,
+            probatio.Optional("format"): probatio.In(["iso", "date", "s", "ms", "raw"]),
+            probatio.Optional("lag"): str,
+            probatio.Optional("align"): probatio.In(["hour", "day"]),
+            probatio.Optional("initial_value"): _scalar,
+        },
+        probatio.Required("select"): str,
+        probatio.Optional("jq"): str,
+        probatio.Required("map"): {
+            probatio.Required("x"): str,
+            probatio.Required("y"): probatio.Any(
+                str, [str], {str: probatio.Any(str, [str])}
+            ),
+            probatio.Optional("split_by"): str,
+            probatio.Optional("label"): str,
+        },
+        probatio.Optional("variables", default=dict): {str: str},
+        probatio.Required("card"): dict,
+        probatio.Optional("keep"): str,
+    }
+)
+
+
+class _Loader(yaml.SafeLoader):
+    pass
+
+
+_Loader.yaml_implicit_resolvers = {
+    first: [r for r in resolvers if r[0] != "tag:yaml.org,2002:timestamp"]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+
+
+def parse(text: str) -> dict[str, Any]:
+    try:
+        document = yaml.load(text, Loader=_Loader)
+    except yaml.MarkedYAMLError as err:
+        line = f" at line {err.problem_mark.line + 1}" if err.problem_mark else ""
+        raise ValueError(f"bad YAML{line}: {err.problem}") from None
+    except (yaml.YAMLError, ValueError) as err:
+        raise ValueError(f"bad YAML: {type(err).__name__}") from None
+    try:
+        doc = CHART_SCHEMA(document)
+    except probatio.Invalid as err:
+        raise ValueError(f"invalid chart: {err}") from None
+    if slugify(doc["name"]) in ("", "unknown"):
+        raise ValueError("invalid chart: 'name' needs letters or digits")
+    if doc["method"] == "GET" and "payload" in doc:
+        raise ValueError("invalid chart: 'payload' needs method: POST")
+    cursor = doc.get("cursor", {})
+    if cursor.get("format") == "raw" and "initial_value" not in cursor:
+        raise ValueError("invalid chart: cursor format raw needs 'initial_value'")
+    if any(k.lower() == "host" for k in doc["headers"]):
+        raise ValueError("invalid chart: the Host header cannot be set")
+    return doc
+
+
+def check(doc: dict, url: str) -> float:
+    """Everything that can be checked without a request; returns keep in seconds."""
+    fetch.build_url(url, doc["resource"])
+    try:
+        next(CronSim(doc["cron"], datetime(2020, 1, 1)))
+    except (CronSimError, StopIteration):
+        raise ValueError("invalid chart: 'cron' is not a cron expression") from None
+    cursor = doc.get("cursor", {})
+    chart.select(doc["select"], {})
+    if cursor:
+        chart.select(cursor["select"], {})
+    chart.variables(doc["variables"], {})
+    try:
+        keep = chart.keep_seconds(doc)
+        if not keep > 0:
+            raise ValueError("invalid chart: 'keep' must be above 0")
+        datetime(2020, 1, 1) - timedelta(seconds=keep)
+        timedelta(seconds=chart.seconds(cursor.get("lag", "0s")))
+        # one series name, so that all_series_config is checked too
+        chart.build_card("chart", doc, "sensor.chart", ["value"], {})
+    except (TypeError, KeyError, AttributeError, OverflowError) as err:
+        raise ValueError(f"invalid card or keep: {type(err).__name__}") from None
+    return keep
+
+
+def _stored(item: dict) -> dict | None:
+    """The document of a saved chart, or None if it no longer parses."""
+    try:
+        return parse(item["yaml"])
+    except ValueError:
+        return None
+
+
+class ChartCollection(collection.DictStorageCollection):
+    """Charts as YAML text; a change reloads the chart's connection."""
+
+    def __init__(self, hass: HomeAssistant, db: Database) -> None:
+        super().__init__(Store(hass, 1, f"{DOMAIN}.charts"))
+        self._db = db
+        self._connections: dict[str, str | None] = {}
+        self._reset: set[str] = set()
+
+    async def async_load(self) -> None:
+        await super().async_load()
+        self._connections = {
+            chart_id: (_stored(item) or {}).get("connection")
+            for chart_id, item in self.data.items()
+        }
+        # added after loading, so that loading reloads nothing
+        self.async_add_listener(self._changed)
+
+    async def _validate(self, text: str, item: dict | None) -> dict:
+        """Return the document; raise ValueError with a message safe to show."""
+        entries = self.hass.config_entries
+        scrub = fetch.scrubber(entries.async_entries(DOMAIN))
+        try:
+            doc = parse(text)
+            entry = entries.async_entry_for_domain_unique_id(DOMAIN, doc["connection"])
+            # a chart whose connection was removed stays editable
+            kept = (_stored(item) or {}).get("connection") if item else None
+            if entry is None and doc["connection"] != kept:
+                raise ValueError(f"unknown connection {doc['connection']!r}")
+            check(doc, entry.data["url"] if entry else "http://removed.invalid")
+            if "jq" in doc:
+                try:
+                    await fetch.run_jq(self.hass, doc["jq"], [])
+                except fetch.JqSyntaxError:
+                    raise
+                except fetch.FetchError:
+                    pass  # a program may fail on no records
+        except (HomeAssistantError, ValueError) as err:
+            raise ValueError(scrub(str(err))[:SHOWN_CHARS]) from None
+        except Exception as err:  # noqa: BLE001 - a traceback could show secrets
+            raise ValueError(f"cannot save chart: {type(err).__name__}") from None
+        return doc
+
+    def _check_name(self, name: str, chart_id: str | None) -> None:
+        slug = slugify(name)
+        for other_id, item in self.data.items():
+            if other_id == chart_id:
+                continue
+            other = _stored(item)
+            if slug == other_id or (other and slug == slugify(other["name"])):
+                raise ValueError(f"a chart named {slug!r} already exists")
+
+    async def _process_create_data(self, data: dict) -> dict:
+        doc = await self._validate(data["yaml"], None)
+        # no await from here to the insert, or core would add a "_2" suffix
+        self._check_name(doc["name"], None)
+        return data
+
+    def _get_suggested_id(self, info: dict) -> str:
+        return parse(info["yaml"])["name"]
+
+    async def _update_data(self, item: dict, update_data: dict) -> dict:
+        chart_id = item["id"]
+        doc = await self._validate(update_data["yaml"], item)
+        # deleted or changed while validating
+        if (current := self.data.get(chart_id)) is None:
+            raise collection.ItemNotFound(chart_id)
+        self._check_name(doc["name"], chart_id)
+        old = _stored(current)
+        if old is None or chart.needs_reset(old, doc):
+            self._reset.add(chart_id)
+        return current | update_data
+
+    async def _changed(self, change_type: str, chart_id: str, item: dict) -> None:
+        connection = (_stored(item) or {}).get("connection")
+        before = self._connections.pop(chart_id, None)
+        if change_type == collection.CHANGE_REMOVED:
+            self._reset.discard(chart_id)
+            await self._db.async_delete(chart_id)
+        else:
+            self._connections[chart_id] = connection
+            # after the new item is in place: see Database.async_save
+            if chart_id in self._reset:
+                self._reset.discard(chart_id)
+                await self._db.async_reset_cursor(chart_id)
+        entries = self.hass.config_entries
+        for name in {before, connection} - {None}:
+            if entry := entries.async_entry_for_domain_unique_id(DOMAIN, name):
+                entries.async_schedule_reload(entry.entry_id)

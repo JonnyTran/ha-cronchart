@@ -34,6 +34,17 @@ def keep_seconds(chart):
     bucket = max([0, *(seconds(s["group_by"]["duration"]) for s in series if "duration" in s.get("group_by", {}))])
     return base - back - offset + bucket
 
+REFETCH = ("connection", "method", "resource", "params", "payload", "headers", "cursor", "select", "jq", "map")
+
+def needs_reset(old, new):
+    """Whether an edit means stored rows must be fetched again."""
+    if any(old.get(k) != new.get(k) for k in REFETCH):
+        return True
+    try:
+        return keep_seconds(new) > keep_seconds(old)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return True
+
 def to_dt(value, tz=UTC):
     if isinstance(value, (int, float)):
         return datetime.fromtimestamp(value / 1000 if value > 1e11 else value, UTC)

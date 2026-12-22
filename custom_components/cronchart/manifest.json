@@ -13,6 +13,7 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/JonnyTran/ha-cronchart/issues",
   "requirements": [
+    "cronsim>=2.7",
     "jsonpath-rfc9535==2.2.0"
   ],
   "version": "0.1.0"

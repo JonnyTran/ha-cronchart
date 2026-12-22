@@ -33,6 +33,10 @@ class FetchError(HomeAssistantError):
     """A message that is safe to show once scrubbed."""
 
 
+class JqSyntaxError(FetchError):
+    """The chart's jq program does not compile."""
+
+
 def _basic(data) -> str:
     return base64.b64encode(
         f"{data[CONF_USERNAME]}:{data[CONF_PASSWORD]}".encode()
@@ -243,7 +247,7 @@ async def run_jq(hass: HomeAssistant, program: str, records: list) -> list:
             # communicate() drains the pipes; wait() alone can hang on a full one
             await proc.communicate()
     if code == 3:
-        raise FetchError(f"jq syntax error: {errors.decode(errors='replace')}")
+        raise JqSyntaxError(f"jq syntax error: {errors.decode(errors='replace')}")
     if code:
         # runtime messages quote response data, so they are not shown
         raise FetchError(
