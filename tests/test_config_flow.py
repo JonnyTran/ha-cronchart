@@ -130,7 +130,8 @@ async def test_reauth(hass):
     for key, selector in schema.items():
         assert not key.description  # suggested values
         assert "s3cret" not in repr((key.default, selector.serialize()))
-    assert "s3cret" not in repr(result["description_placeholders"])
+    # core fills {name} for the title
+    assert result["description_placeholders"] == {"name": "My API"}
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"headers": "nope"}
