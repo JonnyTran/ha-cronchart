@@ -1,4 +1,3 @@
-// Runs the card's request logic against a fake DOM, HA and clock.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
@@ -51,6 +50,10 @@ assert.equal(calls.length, 1, "one request in flight");
 await answer("b");
 assert.equal(calls.length, 1);
 assert.equal(card.child.config.revision, "b");
+card.hass = { ...hass("b"), states: {} };
+assert.equal(card.child.hass.states["sensor.x"].state, "unavailable", "a sensor without a state still draws");
+card.hass = hass("b");
+assert.equal(card.child.hass.states["sensor.x"].state, undefined);
 
 for (const revision of [undefined, "b", undefined]) card.hass = hass(revision);
 assert.equal(calls.length, 1, "a missing revision never reloads");
@@ -69,7 +72,6 @@ await answer("c");
 assert.equal(timers.size, 0);
 assert.equal(card.child.config.revision, "c");
 
-// an answer newer than the sensor is not asked for again, and going back still reloads
 let count = calls.length;
 card.hass = hass("d");
 await answer("e");

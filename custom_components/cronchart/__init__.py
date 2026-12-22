@@ -41,8 +41,9 @@ def _short(value: Any, scrub) -> Any:
     return value if len(text) <= SHOWN_CHARS else f"{text[:SHOWN_CHARS]}..."
 
 
-async def _preview(hass: HomeAssistant, text: str, scrub) -> dict[str, Any]:
-    doc = document.parse(text)
+async def _preview(hass: HomeAssistant, msg: dict, scrub) -> dict[str, Any]:
+    """Run a chart document once without saving anything."""
+    doc = document.parse(msg["yaml"])
     entry = hass.config_entries.async_entry_for_domain_unique_id(
         DOMAIN, doc["connection"]
     )
@@ -106,7 +107,6 @@ async def _preview(hass: HomeAssistant, text: str, scrub) -> dict[str, Any]:
 
 
 def _stored_chart(hass: HomeAssistant, chart_id: str) -> tuple[str, dict]:
-    """The YAML text and document of a chart whose connection still exists."""
     item = hass.data[DATA_CHARTS].data.get(chart_id)
     if item is None:
         raise ValueError(f"unknown chart {chart_id!r}")
@@ -120,7 +120,6 @@ def _stored_chart(hass: HomeAssistant, chart_id: str) -> tuple[str, dict]:
 
 
 def _series(names: list[str], scrub) -> dict[str, str]:
-    """Map the names a card may show to the stored ones."""
     shown: dict[str, str] = {}
     for name in names:
         alias, number = scrub(name), 1
@@ -171,7 +170,6 @@ async def _rows(hass: HomeAssistant, msg: dict, scrub) -> list:
 
 
 def _command(run, schema: dict, *decorators):
-    """A websocket command whose result and errors never show secrets."""
 
     async def handle(
         hass: HomeAssistant,
@@ -194,14 +192,9 @@ def _command(run, schema: dict, *decorators):
     return websocket_api.websocket_command(schema)(handle)
 
 
-async def _run_preview(hass: HomeAssistant, msg: dict, scrub) -> dict[str, Any]:
-    """Run a chart document once without saving anything."""
-    return await _preview(hass, msg["yaml"], scrub)
-
-
 COMMANDS = (
     _command(
-        _run_preview,
+        _preview,
         {
             probatio.Required("type"): "cronchart/preview",
             probatio.Required("yaml"): str,

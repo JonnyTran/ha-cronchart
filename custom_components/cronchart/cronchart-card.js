@@ -15,7 +15,7 @@ class CronchartCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
-    if (this._card) this._card.hass = hass;
+    if (this._card) this._feed();
     this._update();
   }
 
@@ -26,6 +26,15 @@ class CronchartCard extends HTMLElement {
 
   disconnectedCallback() {
     this._stopTimer();
+  }
+
+  // apexcharts-card draws nothing for an entity without a state, as with a disabled connection
+  _feed() {
+    let hass = this._hass;
+    if (!hass.states[this._entity]) {
+      hass = { ...hass, states: { ...hass.states, [this._entity]: this._stub } };
+    }
+    this._card.hass = hass;
   }
 
   _revision() {
@@ -75,6 +84,8 @@ class CronchartCard extends HTMLElement {
     if (answer) {
       this._tries = 0;
       this._entity = answer.entity;
+      const since = new Date().toISOString();
+      this._stub = { entity_id: answer.entity, state: "unavailable", attributes: {}, last_changed: since, last_updated: since };
       this._shown = answer.revision;
       await this._show(answer.card);
       this._update();
@@ -95,9 +106,9 @@ class CronchartCard extends HTMLElement {
       return;
     }
     const card = createCardElement(config);
-    card.hass = this._hass;
-    card.addEventListener("ll-rebuild", (ev) => { ev.stopPropagation(); this._show(config); }, { once: true });
     this._card = card;
+    this._feed();
+    card.addEventListener("ll-rebuild", (ev) => { ev.stopPropagation(); this._show(config); }, { once: true });
     this.replaceChildren(card);
   }
 
@@ -106,7 +117,6 @@ class CronchartCard extends HTMLElement {
     const box = document.createElement("ha-card");
     box.setAttribute("role", "alert");
     box.style.padding = "16px";
-    // textContent, so that nothing in a message is read as markup
     box.textContent = `cronchart ${this._chart}: ${message}`;
     this.replaceChildren(box);
   }
