@@ -41,6 +41,16 @@ def test_keep_seconds(card, days):
     assert keep_seconds({"card": card}) / D == days
 
 
+@pytest.mark.parametrize(("keep", "expected"), [("500ms", 0.5), ("5minutes", 300), ("30seconds", 30)])
+def test_keep_units(keep, expected):
+    assert keep_seconds({"card": {}, "keep": keep}) == expected
+
+
+def test_bad_align():
+    with pytest.raises(ValueError, match="align"):
+        since({"align": "week"}, None, NOW, D)
+
+
 def test_keep_overrides():
     assert keep_seconds({"card": {"range_selector": {}}, "keep": "90d"}) == 90 * D
 
@@ -119,9 +129,20 @@ def test_build_card():
     assert build_card("u", real, "e", [], {})["series"] == [{"entity": "sensor.real"}]
 
 
-def test_transform_rejected():
+@pytest.mark.parametrize(
+    "card",
+    [{"series": [{"name": "a", "transform": "return x;"}]}, {"all_series_config": {"transform": "return x;"}}],
+)
+def test_transform_rejected(card):
     with pytest.raises(ValueError, match="transform"):
-        build_card("u", {"card": {"series": [{"name": "a", "transform": "return x;"}]}}, "e", [], {})
+        build_card("u", {"card": card}, "e", ["a"], {})
+
+
+def test_all_series_config():
+    card = {"all_series_config": {"data_generator": "return rows.slice(1);"}}
+    assert build_card("u", {"card": card}, "e", ["a"], {})["series"][0]["data_generator"].endswith("return rows.slice(1);")
+    card = {"all_series_config": {"entity": "sensor.real"}, "series": [{"name": "a"}]}
+    assert build_card("u", {"card": card}, "e", [], {})["series"] == [{"name": "a"}]
 
 
 DATA = {

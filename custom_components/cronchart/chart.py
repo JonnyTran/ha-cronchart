@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import jsonpath_rfc9535 as jsonpath
 
-UNITS = {"s": 1, "sec": 1, "min": 60, "m": 60, "h": 3600, "hour": 3600, "d": 86400, "day": 86400, "w": 604800,
+UNITS = {"ms": 0.001, "s": 1, "sec": 1, "second": 1, "min": 60, "minute": 60, "m": 60, "h": 3600, "hour": 3600, "d": 86400, "day": 86400, "w": 604800,
          "week": 604800, "isoweek": 604800, "month": 31 * 86400, "y": 366 * 86400, "year": 366 * 86400}
 UNBOUNDED = ("range_selector", "energy_date_selection", "sync")
 
@@ -51,6 +51,8 @@ def since(cfg, saved, now, keep):
     oldest = now - timedelta(seconds=keep)
     dt = max(to_dt(saved) - timedelta(seconds=seconds(cfg.get("lag", "0s"))), oldest) if saved is not None else oldest
     if align := cfg.get("align"):
+        if align not in ("hour", "day"):
+            raise ValueError(f"'align' must be hour or day, not {align!r}")
         dt = dt.replace(minute=0, second=0, microsecond=0, **({"hour": 0} if align == "day" else {}))
     return fmt(dt, how)
 
@@ -81,14 +83,16 @@ def to_points(records, m, tz):
 def build_card(chart_id, chart, entity, names, variables):
     card = {"type": "custom:apexcharts-card", **chart["card"]}
     card["variables"] = {**variables, **card.get("variables", {})}
+    every = card.get("all_series_config", {})
     series = []
     for s in card.get("series") or [{"name": n} for n in names]:
-        if "entity" not in s:
-            if "transform" in s:
+        merged = {**every, **s}
+        if "entity" not in merged:
+            if "transform" in merged:
                 raise ValueError("'transform' is ignored for cronchart data: use data_generator with 'rows'")
             msg = json.dumps({"type": "cronchart/rows", "chart": chart_id, "series": s.get("id", s.get("name"))})
             s = {**s, "entity": entity, "data_generator":
-                 f"const rows = await hass.callWS({{...{msg}, start: +start, end: +end}}); {s.get('data_generator', 'return rows;')}"}
+                 f"const rows = await hass.callWS({{...{msg}, start: +start, end: +end}}); {merged.get('data_generator', 'return rows;')}"}
         series.append(s)
     card["series"] = series
     return card
