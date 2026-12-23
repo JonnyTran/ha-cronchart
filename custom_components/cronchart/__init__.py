@@ -41,6 +41,21 @@ def _short(value: Any, scrub) -> Any:
     return value if len(text) <= SHOWN_CHARS else f"{text[:SHOWN_CHARS]}..."
 
 
+def _sent(entry: ConfigEntry, request: dict) -> dict[str, Any]:
+    headers, query = fetch.merge(entry.data, request["headers"], request["params"])
+    own_headers, own_params = fetch.merge(entry.data, {}, {})
+    sent = {
+        "method": request["method"],
+        "url": str(fetch.build_url(entry.data["url"], request["resource"])),
+        "headers": headers | dict.fromkeys(own_headers, fetch.REDACTED),
+        "params": query | dict.fromkeys(own_params, fetch.REDACTED),
+        "timeout": request["timeout"],
+    }
+    if request["payload"] is not None:
+        sent["payload"] = request["payload"]
+    return sent
+
+
 async def _preview(hass: HomeAssistant, msg: dict, scrub) -> dict[str, Any]:
     """Run a chart document once without saving anything."""
     doc = document.parse(msg["yaml"])
@@ -55,17 +70,7 @@ async def _preview(hass: HomeAssistant, msg: dict, scrub) -> dict[str, Any]:
     got = await coordinator.async_collect(hass, entry, doc)
     series = got.series
 
-    headers, query = fetch.merge(entry.data, doc["headers"], got.params)
-    own_headers, own_params = fetch.merge(entry.data, {}, {})
-    request = {
-        "method": doc["method"],
-        "url": str(fetch.build_url(entry.data["url"], doc["resource"])),
-        "headers": headers | dict.fromkeys(own_headers, fetch.REDACTED),
-        "params": query | dict.fromkeys(own_params, fetch.REDACTED),
-        "timeout": doc["timeout"],
-    }
-    if got.payload is not None:
-        request["payload"] = got.payload
+    sent = {name: _sent(entry, r) for name, r in got.requests.items()}
 
     shown = {}
     for name, points in list(series.items())[:SHOWN_SERIES]:
@@ -76,7 +81,9 @@ async def _preview(hass: HomeAssistant, msg: dict, scrub) -> dict[str, Any]:
                 for ts in sorted(points)[-SHOWN:]
             ],
         }
-    values = {k: _short(v, scrub) for k, v in got.variables.items()}
+    values = got.variables
+    if not msg["full"]:
+        values = {k: _short(v, scrub) for k, v in values.items()}
     chart_id = doc["chart"]
     try:
         card = chart.build_card(
@@ -87,7 +94,7 @@ async def _preview(hass: HomeAssistant, msg: dict, scrub) -> dict[str, Any]:
     return scrub(
         {
             "chart_id": chart_id,
-            "request": request,
+            **({"request": sent[None]} if None in sent else {"requests": sent}),
             "records": {
                 "total": len(got.records),
                 "first": [_short(r, scrub) for r in got.records[:SHOWN]],
@@ -102,6 +109,7 @@ async def _preview(hass: HomeAssistant, msg: dict, scrub) -> dict[str, Any]:
             "keep": got.keep,
             "variables": values,
             "card": card,
+            **({"response": got.response} if msg["full"] else {}),
         }
     )
 
@@ -198,6 +206,11 @@ COMMANDS = (
         {
             probatio.Required("type"): "cronchart/preview",
             probatio.Required("yaml", description=GUIDE): str,
+            probatio.Optional(
+                "full",
+                default=False,
+                description="Also return the whole response and uncut variables.",
+            ): bool,
         },
         websocket_api.require_admin,
     ),

@@ -30,6 +30,9 @@ Keys:
 entry holds the base URL and the credentials and adds them to every request. \
 Never put secrets in the YAML; !secret and Jinja templates do not work.
 - resource: path below the base URL, without a query.
+- requests: instead of resource and the keys of the next line, several requests \
+over the one connection, {{name: {{resource: ..., params: ...}}}}. cursor, select, jq \
+and variables then read one object, {{name: response}}. If one fails, nothing is saved.
 - method: GET (default) or POST. params: query. payload: POST only, a mapping \
 (sent as JSON) or a string. headers: not for secrets. timeout: seconds, default 10.
 - {{{{ cursor }}}} and {{{{ now }}}} are the only placeholders, in params and payload.
@@ -38,20 +41,27 @@ Never put secrets in the YAML; !secret and Jinja templates do not work.
 format = how it is SENT: iso, date, s, ms, or raw (needs initial_value). lag = \
 duration to refetch. align = hour or day (UTC); use it when the API returns \
 totals of a still running hour or day.
-- select: JSONPath (RFC 9535) of the records, which must be objects.
-- jq: optional program over the list of records; must output one list.
-- map: x = date key; y = key, list of keys, or {{series: key or [o, h, l, c]}}; \
+- select: JSONPath (RFC 9535) of the records. Default: the whole response.
+- jq: optional program; input is the list from select, or without select the \
+whole response; must output one list.
+- map: turns records (objects) into dated points that are kept as history. Leave \
+it out for a snapshot, e.g. a table of categories: only the newest records are \
+kept, in variables.records, no dates needed, and rows in data_generator is \
+that list. x = date key; y = key, list of keys, or {{series: key or [o, h, l, c]}}; \
 split_by = key that names the series; label = key with a text per point.
 - variables: name -> JSONPath, for use in card templates.
 - card: apexcharts-card configuration, with [[[ JavaScript ]]] templates. Without \
 series, one is made per stored series. A series is matched to the data by id, \
 else name. A series with entity shows that Home Assistant entity instead. transform is rejected: use data_generator, where \
-rows is [[ts, value], ...]. For scatter set all_series_config: {{extend_to: false}}.
+rows is [[ts, value], ...]. For scatter set all_series_config: {{extend_to: false}}. \
+responsive: [{{breakpoint: 480, options: {{...}}}}] merges options (any card key but \
+series and variables) while the card is narrower than breakpoint pixels.
 - keep: how long rows are stored, e.g. 90d; default from the card's range. \
 Required with range_selector, compare, energy_date_selection or sync.
 
 Limits: no pagination, redirects are refused, responses up to 10 MB. Changing \
-the request, cursor, select, jq or map fetches again; card edits do not."""
+the request, cursor, select, jq or map (and variables of a snapshot) fetches \
+again; card edits do not."""
 
 SEE_GUIDE = (
     "The whole chart document as YAML. The format is described at the yaml field "

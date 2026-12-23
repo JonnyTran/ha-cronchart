@@ -1,6 +1,15 @@
 const TAG = "apexcharts-card";
 const RETRY_MS = [2000, 5000, 15000, 60000];
 
+const isMap = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const merge = (base, over) => {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(over)) out[k] = isMap(v) && isMap(out[k]) ? merge(out[k], v) : v;
+  return out;
+};
+// a width must pass a breakpoint by this much to go back, or a scrollbar could flip the card for ever
+const SLACK = 20;
+
 class CronchartCard extends HTMLElement {
   setConfig(config) {
     if (!config?.chart) throw new Error("cronchart-card: 'chart' is required");
@@ -9,6 +18,8 @@ class CronchartCard extends HTMLElement {
     this._entity = this._shown = this._asked = this._card = this._config = undefined;
     this._failed = false;
     this._tries = 0;
+    this._active = [];
+    this.style.display = "block"; // an inline element has no width to observe
     this._stopTimer();
     this._update();
   }
@@ -20,11 +31,14 @@ class CronchartCard extends HTMLElement {
   }
 
   connectedCallback() {
+    this._observer ??= new ResizeObserver(([{ contentRect }]) => this._resized(contentRect.width));
+    this._observer.observe(this);
     if (this._failed) this._retryLater();
     else this._update();
   }
 
   disconnectedCallback() {
+    this._observer?.disconnect();
     this._stopTimer();
   }
 
@@ -35,6 +49,19 @@ class CronchartCard extends HTMLElement {
       hass = { ...hass, states: { ...hass.states, [this._entity]: this._stub } };
     }
     this._card.hass = hass;
+  }
+
+  // like ApexCharts' `responsive`, by the width of the card instead of the browser
+  _matching(config) {
+    return (config?.responsive ?? [])
+      .filter(({ breakpoint: b }) => this._width && this._width < b + (this._active.includes(b) ? SLACK : 0))
+      .sort((a, b) => b.breakpoint - a.breakpoint);
+  }
+
+  _resized(width) {
+    this._width = width;
+    const now = this._matching(this._config).map((r) => r.breakpoint);
+    if (this._config && String(now) !== String(this._active)) this._show(this._config);
   }
 
   _revision() {
@@ -105,7 +132,10 @@ class CronchartCard extends HTMLElement {
       customElements.whenDefined(TAG).then(() => config === this._config && this._show(config));
       return;
     }
-    const card = createCardElement(config);
+    const matching = this._matching(config);
+    this._active = matching.map((r) => r.breakpoint);
+    const { responsive, ...own } = matching.reduce((c, r) => merge(c, r.options), config);
+    const card = createCardElement(own);
     this._card = card;
     this._feed();
     card.addEventListener("ll-rebuild", (ev) => { ev.stopPropagation(); if (config === this._config) this._show(config); }, { once: true });

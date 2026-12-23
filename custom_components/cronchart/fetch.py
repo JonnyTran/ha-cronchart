@@ -9,6 +9,7 @@ import time
 from contextlib import suppress
 from datetime import UTC
 from email.utils import parsedate_to_datetime
+from typing import Any
 from urllib.parse import quote, quote_plus, unquote
 
 import aiohttp
@@ -231,8 +232,8 @@ async def _feed(stdin: asyncio.StreamWriter, data: bytes) -> None:
     stdin.close()
 
 
-async def run_jq(hass: HomeAssistant, program: str, records: list) -> list:
-    """Run a chart's jq program over the records in a confined subprocess."""
+async def run_jq(hass: HomeAssistant, program: str, records: Any) -> list:
+    """Run a chart's jq program over the records, or the whole response, in a confined subprocess."""
     data = await hass.async_add_executor_job(lambda: json.dumps(records).encode())
     try:
         proc = await asyncio.create_subprocess_exec(

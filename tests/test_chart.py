@@ -120,13 +120,26 @@ def test_points_columns_and_label():
 
 
 def test_build_card():
-    chart = {"card": {"graph_span": "7d", "variables": {"a": 1}}}
+    chart = {"map": {}, "card": {"graph_span": "7d", "variables": {"a": 1}}}
     card = build_card("u", chart, "sensor.u", ["a", "b.1"], {"a": 0, "cur": "USD"})
     assert [s["name"] for s in card["series"]] == ["a", "b.1"]
     assert card["variables"] == {"a": 1, "cur": "USD"}
     assert '"series": "b.1"' in card["series"][1]["data_generator"]
     real = {"card": {"series": [{"entity": "sensor.real"}]}}
     assert build_card("u", real, "e", [], {})["series"] == [{"entity": "sensor.real"}]
+
+
+def test_snapshot_card():
+    card = build_card("u", {"card": {}}, "e", ["old rows"], {"records": [{"x": 1}]})
+    assert card["series"] == [
+        {"name": "u", "entity": "e", "data_generator": "const rows = variables.records; return rows;"}
+    ]
+
+
+def test_code_in_a_response_does_not_run():
+    chart = {"card": {"variables": {"mine": "[[[ return 1 ]]]"}}}
+    card = build_card("u", chart, "e", [], {"title": " [[[ alert(1) ]]]", "n": 1})
+    assert card["variables"] == {"title": " [[\u200b[ alert(1) ]]]", "n": 1, "mine": "[[[ return 1 ]]]"}
 
 
 @pytest.mark.parametrize(
@@ -138,9 +151,22 @@ def test_transform_rejected(card):
         build_card("u", {"card": card}, "e", ["a"], {})
 
 
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ({"breakpoint": "480", "options": {}}, "breakpoint"),
+        ({"breakpoint": 480, "options": {"series": []}}, "series"),
+        ({"breakpoint": 480, "options": {"variables": {}}}, "variables"),
+    ],
+)
+def test_responsive_rejected(entry, message):
+    with pytest.raises(ValueError, match=message):
+        build_card("u", {"card": {"responsive": [entry]}}, "e", [], {})
+
+
 def test_all_series_config():
     card = {"all_series_config": {"data_generator": "return rows.slice(1);"}}
-    assert build_card("u", {"card": card}, "e", ["a"], {})["series"][0]["data_generator"].endswith("return rows.slice(1);")
+    assert build_card("u", {"map": {}, "card": card}, "e", ["a"], {})["series"][0]["data_generator"].endswith("return rows.slice(1);")
     card = {"all_series_config": {"entity": "sensor.real"}, "series": [{"name": "a"}]}
     assert build_card("u", {"card": card}, "e", [], {})["series"] == [{"name": "a"}]
 

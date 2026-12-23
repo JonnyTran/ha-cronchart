@@ -12,6 +12,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import collection
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.util import slugify
@@ -39,41 +40,46 @@ def _timeout(value: Any) -> float:
     raise probatio.Invalid("expected seconds above 0")
 
 
-CHART_SCHEMA = probatio.Schema(
-    {
-        probatio.Required("chart"): str,
-        probatio.Optional("connection"): str,
-        probatio.Required("resource"): str,
-        probatio.Optional("method", default="GET"): probatio.In(["GET", "POST"]),
-        probatio.Optional("params", default=dict): {
-            str: probatio.Any(_scalar, [_scalar])
-        },
-        probatio.Optional("payload"): probatio.Any(dict, str),
-        probatio.Optional("headers", default=dict): {str: _scalar},
-        probatio.Optional("timeout", default=10): _timeout,
-        probatio.Required("cron"): str,
-        probatio.Optional("cursor"): {
-            probatio.Required("select"): str,
-            probatio.Optional("format"): probatio.In(["iso", "date", "s", "ms", "raw"]),
-            probatio.Optional("lag"): str,
-            probatio.Optional("align"): probatio.In(["hour", "day"]),
-            probatio.Optional("initial_value"): _scalar,
-        },
+REQUEST = {
+    probatio.Required("resource"): str,
+    probatio.Optional("method", default="GET"): probatio.In(["GET", "POST"]),
+    probatio.Optional("params", default=dict): {str: probatio.Any(_scalar, [_scalar])},
+    probatio.Optional("payload"): probatio.Any(dict, str),
+    probatio.Optional("headers", default=dict): {str: _scalar},
+    probatio.Optional("timeout", default=10): _timeout,
+}
+CHART = {
+    probatio.Required("chart"): str,
+    probatio.Optional("connection"): str,
+    probatio.Required("cron"): str,
+    probatio.Optional("cursor"): {
         probatio.Required("select"): str,
-        probatio.Optional("jq"): str,
-        probatio.Required("map"): {
-            probatio.Required("x"): str,
-            probatio.Required("y"): probatio.Any(
-                str, [str], {str: probatio.Any(str, [str])}
-            ),
-            probatio.Optional("split_by"): str,
-            probatio.Optional("label"): str,
-        },
-        probatio.Optional("variables", default=dict): {str: str},
-        probatio.Required("card"): dict,
-        probatio.Optional("keep"): str,
-    }
-)
+        probatio.Optional("format"): probatio.In(["iso", "date", "s", "ms", "raw"]),
+        probatio.Optional("lag"): str,
+        probatio.Optional("align"): probatio.In(["hour", "day"]),
+        probatio.Optional("initial_value"): _scalar,
+    },
+    probatio.Optional("select"): str,
+    probatio.Optional("jq"): str,
+    probatio.Optional("map"): {
+        probatio.Required("x"): str,
+        probatio.Required("y"): probatio.Any(
+            str, [str], {str: probatio.Any(str, [str])}
+        ),
+        probatio.Optional("split_by"): str,
+        probatio.Optional("label"): str,
+    },
+    probatio.Optional("variables", default=dict): {str: str},
+    probatio.Required("card"): dict,
+    probatio.Optional("keep"): str,
+}
+REQUESTS = {
+    probatio.Required("requests"): probatio.All(
+        {cv.slug: REQUEST}, probatio.Length(min=1)
+    )
+}
+ONE_REQUEST = probatio.Schema(CHART | REQUEST)
+SEVERAL_REQUESTS = probatio.Schema(CHART | REQUESTS)
 
 
 class _Loader(yaml.SafeLoader):
@@ -99,8 +105,9 @@ def parse(text: str) -> dict[str, Any]:
         if isinstance(name := document.get("name"), str):
             document = {k: v for k, v in document.items() if k != "name"}
             document["chart"] = slugify(name)
+    several = isinstance(document, dict) and "requests" in document
     try:
-        doc = CHART_SCHEMA(document)
+        doc = (SEVERAL_REQUESTS if several else ONE_REQUEST)(document)
     except probatio.Invalid as err:
         raise ValueError(f"invalid chart: {err}") from None
     if doc["chart"] in ("", "unknown") or doc["chart"] != slugify(doc["chart"]):
@@ -109,25 +116,37 @@ def parse(text: str) -> dict[str, Any]:
             "underscores, e.g. my_chart"
         )
     doc.setdefault("connection", doc["chart"])
-    if doc["method"] == "GET" and "payload" in doc:
-        raise ValueError("invalid chart: 'payload' needs method: POST")
+    if "map" not in doc and "records" in doc["variables"]:
+        raise ValueError(
+            "invalid chart: without 'map', variables.records holds the records"
+        )
+    for request in requests(doc).values():
+        if request["method"] == "GET" and "payload" in request:
+            raise ValueError("invalid chart: 'payload' needs method: POST")
+        if any(k.lower() == "host" for k in request["headers"]):
+            raise ValueError("invalid chart: the Host header cannot be set")
     cursor = doc.get("cursor", {})
     if cursor.get("format") == "raw" and "initial_value" not in cursor:
         raise ValueError("invalid chart: cursor format raw needs 'initial_value'")
-    if any(k.lower() == "host" for k in doc["headers"]):
-        raise ValueError("invalid chart: the Host header cannot be set")
     return doc
+
+
+def requests(doc: dict) -> dict[str | None, dict]:
+    """The chart's requests by name; a single one has no name."""
+    return doc.get("requests") or {None: doc}
 
 
 def check(doc: dict, url: str) -> float:
     """Everything that can be checked without a request; returns keep in seconds."""
-    fetch.build_url(url, doc["resource"])
+    for request in requests(doc).values():
+        fetch.build_url(url, request["resource"])
     try:
         next(CronSim(doc["cron"], datetime(2020, 1, 1)))
     except (CronSimError, StopIteration):
         raise ValueError("invalid chart: 'cron' is not a cron expression") from None
     cursor = doc.get("cursor", {})
-    chart.select(doc["select"], {})
+    if "select" in doc:
+        chart.select(doc["select"], {})
     if cursor:
         chart.select(cursor["select"], {})
     chart.variables(doc["variables"], {})

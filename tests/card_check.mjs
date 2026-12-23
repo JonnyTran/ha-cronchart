@@ -4,14 +4,16 @@ import { readFileSync } from "node:fs";
 let Card;
 const timers = new Map();
 let timerId = 0;
+let resize;
 class HTMLElement {
   isConnected = true;
+  style = {};
   replaceChildren(child) { this.child = child; }
 }
 const element = () => ({ style: {}, setAttribute() {}, addEventListener() {} });
 const defined = new Set(["apexcharts-card"]);
 const window = { loadCardHelpers: async () => ({ createCardElement: (config) => ({ ...element(), config }) }) };
-new Function("HTMLElement", "customElements", "window", "document", "setTimeout", "clearTimeout",
+new Function("HTMLElement", "customElements", "window", "document", "setTimeout", "clearTimeout", "ResizeObserver",
   readFileSync(new URL("../custom_components/cronchart/cronchart-card.js", import.meta.url), "utf8"))(
   HTMLElement,
   { define: (_, c) => { Card = c; }, get: (t) => defined.has(t), whenDefined: () => new Promise(() => {}) },
@@ -19,6 +21,7 @@ new Function("HTMLElement", "customElements", "window", "document", "setTimeout"
   { createElement: element },
   (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
   (id) => timers.delete(id),
+  class { constructor(fn) { resize = (width) => fn([{ contentRect: { width } }]); } observe() {} disconnect() {} },
 );
 
 const tick = () => new Promise((r) => setImmediate(r));
@@ -98,7 +101,24 @@ card.isConnected = true;
 card.connectedCallback();
 assert.equal(timers.size, 1);
 
-defined.clear();
 await fire();
+const wide = { header: { show: true, title: "long" }, list: [1, 2] };
+calls.at(-1).resolve({ entity: "sensor.x", revision: "d", card: { ...wide, responsive: [
+  { breakpoint: 300, options: { header: { title: "tiny" } } },
+  { breakpoint: 480, options: { header: { title: "short" }, list: [3] } },
+] } });
+await tick();
+assert.deepEqual(card.child.config, wide, "an unknown width changes nothing");
+const at = async (width) => { const before = card.child; resize(width); await tick(); return [card.child.config.header.title, card.child !== before]; };
+assert.deepEqual(await at(900), ["long", false]);
+assert.deepEqual(await at(479), ["short", true]);
+assert.deepEqual(card.child.config, { header: { show: true, title: "short" }, list: [3] });
+assert.deepEqual(await at(470), ["short", false], "no redraw within a range");
+assert.deepEqual(await at(200), ["tiny", true], "the narrowest wins");
+assert.deepEqual(await at(485), ["short", true], "a few pixels do not flip it back");
+assert.deepEqual(await at(500), ["long", true]);
+
+defined.clear();
+card.setConfig({ chart: "four" });
 await answer("f");
 assert.match(card.child.textContent, /apexcharts-card is not loaded/);

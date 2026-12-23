@@ -65,7 +65,67 @@ card:
     - {name: price, type: candlestick}
 ```
 
-Other keys: `headers` (not for secrets), `timeout` (seconds, 10), `keep` (how long rows are stored, when the card's range does not say), `variables`. `{{ cursor }}` and `{{ now }}` work in `params` and `payload` at any depth. `cursor.format` is `iso`, `date`, `s`, `ms` or `raw` (needs `initial_value`). Everything under `card` is apexcharts-card; without `series`, one is made per stored series. A series without `entity` is matched to stored data by `id`, else `name`.
+### Snapshot of several requests: spending against budget
+
+Without `map` a chart keeps no history: it shows the newest records, which need no dates. `requests` sends several requests over the one connection. `jq` then gets one object, `{spending: <response>, budget: <response>}`, and joins them into one record per row. If a request fails, the last good data stays.
+
+<!-- example:snapshot -->
+```yaml
+chart: spending
+connection: my_budget
+requests:
+  spending: {resource: /spending}      # {"items": [{"id": 1, "name": "Food", "spent": 410, "normal": 500}]}
+  budget: {resource: /budget, params: {per_page: 100}}   # {"items": [{"id": 1, "amount": 600}]}
+cron: "15 */3 * * *"
+jq: |
+  (.budget.items | map({(.id | tostring): .amount}) | add // {}) as $budget
+  | .spending.items | map({name, spent, normal, budget: $budget[.id | tostring]})
+card:
+  variables:
+    max: "[[[ return 1.02 * Math.max(1, ...variables.records.flatMap(r => [r.spent, r.normal, r.budget])) ]]]"
+  header: {show: true, title: "[[[ return 'Spent $' + variables.records.reduce((sum, r) => sum + r.spent, 0) + ' this month' ]]]"}
+  modern_tooltip: {enabled: false}
+  series:
+    - name: spent
+      type: column
+      show: {in_header: false}
+      data_generator: |                # rows is variables.records
+        // apexcharts-card gives this axis its time range, so amounts are scaled into it
+        const at = v => +start + (end - start) * v / variables.max;
+        const mark = (name, v, style) => v ? [{name, value: at(v), ...style}] : [];
+        return rows.map((r, i) => ({
+          x: i + 1,
+          y: at(r.spent),
+          fillColor: 'var(--primary-color)',
+          goals: [
+            ...mark('normal', r.normal, {strokeColor: 'var(--primary-text-color)', strokeWidth: 6, strokeHeight: 0, strokeLineCap: 'round'}),
+            ...mark('budget', r.budget, {strokeColor: '#ff9800', strokeWidth: 2, strokeHeight: 8}),
+          ],
+        }));
+  apex_config:
+    chart: {type: bar, height: "[[[ return variables.records.length * 22 + 75 ]]]"}
+    subtitle: {text: "Dot: normal by today. Orange line: budget.", style: {color: var(--secondary-text-color)}}
+    plotOptions: {bar: {horizontal: true, barHeight: 55%}}
+    grid: {show: false}
+    legend: {show: false}
+    dataLabels: {enabled: false}
+    xaxis: {type: category, labels: {show: false}, axisBorder: {show: false}, axisTicks: {show: false}}
+    yaxis:
+      labels:
+        minWidth: 200
+        maxWidth: 240
+        formatter: "[[[ return v => { const r = variables.records[v - 1]; return r ? `${r.name}  $${r.spent}` : ''; } ]]]"
+    tooltip:
+      x: {show: false}
+      y: {formatter: "[[[ return (v, {w}) => { const {min, max} = w.config.xaxis; return '$' + Math.round((v - min) / (max - min) * variables.max); } ]]]"}
+  responsive:
+    - breakpoint: 480                  # while the card is narrower than 480 pixels
+      options:
+        apex_config:
+          yaxis: {labels: {minWidth: 120, maxWidth: 150, style: {fontSize: 11px}}}
+```
+
+Other keys: `headers` (not for secrets), `timeout` (seconds, 10), `keep` (how long rows are stored, when the card's range does not say), `variables`. `select` and `jq` are optional: `jq` gets the list from `select`, or without `select` the whole response. `{{ cursor }}` and `{{ now }}` work in `params` and `payload` at any depth. `cursor.format` is `iso`, `date`, `s`, `ms` or `raw` (needs `initial_value`). Everything under `card` is apexcharts-card, except `responsive`; without `series`, one is made per stored series. A series without `entity` is matched to stored data by `id`, else `name`.
 
 ## Dashboard
 
@@ -91,6 +151,12 @@ ha_set_integration(entry_id, ws_command="cronchart/charts/delete", ws_data={"cha
 ```
 
 Open dashboards follow new rows and template edits without a reload.
+
+## Phone and desktop
+
+`card.responsive` has the syntax of [ApexCharts' `responsive`](https://apexcharts.com/docs/options/responsive/), but goes by the width of the card, not of the browser, and its `options` may hold any card key except `series`, `variables` and `type`. See the snapshot example. Lists are replaced, not merged. ApexCharts' own `apex_config.responsive` still works, by browser width.
+
+For colours that fit light and dark themes use `var(--primary-text-color)`, `var(--secondary-text-color)` and `var(--primary-color)`, also in `fillColor` and `goals`.
 
 ## Label recipes
 
@@ -157,6 +223,7 @@ Secrets
 Charts
 
 - Line, area, column, scatter, candlestick, range area, pie, donut, radial bar. Not timeline, heatmap, treemap or radar.
+- apexcharts-card always gives the x axis its time range, so text categories need the recipes above.
 - Pie, donut and radial bar show the last point of each series.
 - `transform` is ignored by apexcharts for this data and is rejected; use `data_generator` with `rows`.
 - Shortening `graph_span` deletes older rows at the next fetch. `keep` prevents it.
@@ -177,3 +244,11 @@ Charts
 uv venv --python 3.14 && uv pip install -r requirements_test.txt
 .venv/bin/pytest
 ```
+
+See a chart before saving it, at several card widths, without Home Assistant (needs `jq` and Playwright's Chromium; the theme is a stand-in):
+
+```sh
+.venv/bin/python tools/render.py chart.yaml --data response.json --width 360,500,1000 --theme dark,light -o /tmp/out
+```
+
+`response.json` is the API's response, or `{name: response}` with `requests`; `cronchart/preview` with `"full": true` returns it as `response`. The script exits with 1 on a JavaScript error or an empty chart. `--viewport 1600` tests a narrow card on a wide screen.

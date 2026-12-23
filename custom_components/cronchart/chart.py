@@ -34,11 +34,13 @@ def keep_seconds(chart):
     bucket = max([0, *(seconds(s["group_by"]["duration"]) for s in series if "duration" in s.get("group_by", {}))])
     return base - back - offset + bucket
 
-REFETCH = ("connection", "method", "resource", "params", "payload", "headers", "cursor", "select", "jq", "map")
+REFETCH = ("connection", "requests", "method", "resource", "params", "payload", "headers", "cursor", "select", "jq", "map")
 
 def needs_reset(old, new):
     """Whether an edit means stored rows must be fetched again."""
-    if any(old.get(k) != new.get(k) for k in REFETCH):
+    # a snapshot is only variables, so a new one must not wait for the next cron time
+    keys = REFETCH if "map" in new else (*REFETCH, "variables")
+    if any(old.get(k) != new.get(k) for k in keys):
         return True
     try:
         return keep_seconds(new) > keep_seconds(old)
@@ -94,21 +96,32 @@ def to_points(records, m, tz):
                 point.append({"label": r[label]})
             yield name, ts, json.dumps(point)
 
+def _inert(value):
+    # apexcharts-card runs a text variable that is [[[ code ]]], and an API's text must not run
+    return value.replace("[[[", "[[\u200b[") if isinstance(value, str) else value
+
 def build_card(chart_id, chart, entity, names, variables):
     card = {"type": "custom:apexcharts-card", **chart["card"]}
-    card["variables"] = {**variables, **card.get("variables", {})}
+    card["variables"] = {**{k: _inert(v) for k, v in variables.items()}, **card.get("variables", {})}
+    snapshot = "map" not in chart
     every = card.get("all_series_config", {})
     series = []
-    for s in card.get("series") or [{"name": n} for n in names]:
+    for s in card.get("series") or [{"name": n} for n in ([chart_id] if snapshot else names)]:
         merged = {**every, **s}
         if "entity" not in merged:
             if "transform" in merged:
                 raise ValueError("'transform' is ignored for cronchart data: use data_generator with 'rows'")
             msg = json.dumps({"type": "cronchart/rows", "chart": chart_id, "series": s.get("id", s.get("name"))})
+            rows = "variables.records" if snapshot else f"await hass.callWS({{...{msg}, start: +start, end: +end}})"
             s = {**s, "entity": entity, "data_generator":
-                 f"const rows = await hass.callWS({{...{msg}, start: +start, end: +end}}); {merged.get('data_generator', 'return rows;')}"}
+                 f"const rows = {rows}; {merged.get('data_generator', 'return rows;')}"}
         series.append(s)
     card["series"] = series
+    for r in card.get("responsive", []):
+        if isinstance(r["breakpoint"], bool) or not isinstance(r["breakpoint"], (int, float)):
+            raise ValueError("card.responsive: 'breakpoint' must be a width in pixels")
+        if {"series", "type", "variables", "responsive"} & r["options"].keys():
+            raise ValueError("card.responsive: series, variables and type cannot change with the width; use all_series_config")
     return card
 
 def _jsonpath(path, data):

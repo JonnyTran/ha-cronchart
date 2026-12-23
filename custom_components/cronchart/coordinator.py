@@ -26,8 +26,8 @@ class Collected(NamedTuple):
     keep: float
     oldest: int
     sent: Any
-    params: dict
-    payload: Any
+    requests: dict[str | None, dict]
+    response: Any
     records: list
     series: dict[str, dict[int, str]]
     dropped: int
@@ -71,6 +71,25 @@ def _points(records: list, mapping: dict, oldest: int, tz) -> tuple[dict, int]:
     return series, dropped
 
 
+async def async_extract(
+    hass: HomeAssistant, doc: dict, data: Any, oldest: int
+) -> tuple[list, dict[str, dict[int, str]], int, dict]:
+    """What a chart keeps of a response: records, points, dropped points, variables."""
+    run = hass.async_add_executor_job
+    records = await run(chart.select, doc["select"], data) if "select" in doc else data
+    if "jq" in doc:
+        records = await fetch.run_jq(hass, doc["jq"], records)
+    elif not isinstance(records, list):
+        records = [records]
+    variables = await run(chart.variables, doc["variables"], data)
+    if "map" not in doc:
+        return records, {}, 0, variables | {"records": records}
+    series, dropped = await run(
+        _points, records, doc["map"], oldest, dt_util.get_default_time_zone()
+    )
+    return records, series, dropped, variables
+
+
 async def async_collect(
     hass: HomeAssistant, entry: ConfigEntry, doc: dict, saved: Any = None
 ) -> Collected:
@@ -82,30 +101,35 @@ async def async_collect(
     oldest = int((now - timedelta(seconds=keep)).timestamp() * 1000)
     sent = chart.since(cursor, saved, now, keep)
     tokens = {"cursor": sent, "now": chart.fmt(now, "iso" if how == "raw" else how)}
-    params = chart.fill(doc["params"], tokens)
-    payload = chart.fill(doc.get("payload"), tokens)
-
-    data = await fetch.request(
-        hass,
-        entry,
-        doc["method"],
-        doc["resource"],
-        headers=doc["headers"],
-        params=params,
-        payload=payload,
-        timeout=doc["timeout"],
+    requests = {
+        name: request
+        | {
+            "params": chart.fill(request["params"], tokens),
+            "payload": chart.fill(request.get("payload"), tokens),
+        }
+        for name, request in document.requests(doc).items()
+    }
+    # one after the other: the first failure stops the run, and rate limits are shared
+    answers = {
+        name: await fetch.request(
+            hass,
+            entry,
+            request["method"],
+            request["resource"],
+            headers=request["headers"],
+            params=request["params"],
+            payload=request["payload"],
+            timeout=request["timeout"],
+        )
+        for name, request in requests.items()
+    }
+    data = answers if "requests" in doc else answers[None]
+    records, series, dropped, variables = await async_extract(hass, doc, data, oldest)
+    newest = (
+        await hass.async_add_executor_job(_newest, cursor, data) if cursor else None
     )
-    run = hass.async_add_executor_job
-    records = await run(chart.select, doc["select"], data)
-    if "jq" in doc:
-        records = await fetch.run_jq(hass, doc["jq"], records)
-    series, dropped = await run(
-        _points, records, doc["map"], oldest, dt_util.get_default_time_zone()
-    )
-    variables = await run(chart.variables, doc["variables"], data)
-    newest = await run(_newest, cursor, data) if cursor else None
     return Collected(
-        now, keep, oldest, sent, params, payload, records, series, dropped,
+        now, keep, oldest, sent, requests, data, records, series, dropped,
         variables, newest,
     )
 

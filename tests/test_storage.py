@@ -188,6 +188,14 @@ def test_needs_reset(changes, reset):
     assert chart.needs_reset(_doc(), _doc(**changes)) is reset
 
 
+def test_snapshot_needs_reset_for_new_variables():
+    old = _doc()
+    del old["map"]
+    assert not chart.needs_reset(old, old)
+    assert chart.needs_reset(old, old | {"variables": {"a": "$.a"}})
+    assert chart.needs_reset(old, old | {"requests": {"a": {}}})
+
+
 async def test_crud(hass, send, hass_storage, reloads):
     entry = _connection(hass)
     await _setup(hass)
