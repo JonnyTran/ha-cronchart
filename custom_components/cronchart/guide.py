@@ -16,11 +16,13 @@ card:
 
 GUIDE = f"""\
 One chart as a YAML document. Steps: cronchart/charts/list to see existing \
-charts; cronchart/preview until records, points and card are right (it sends \
+charts; cronchart/preview until records and points are right (it sends \
 one real request and saves nothing); then cronchart/charts/create, or \
 cronchart/charts/update with chart_id and the whole document. Comments are kept. \
 Dashboard card: {{type: custom:cronchart-card, chart: <chart>}}. Open \
-dashboards follow edits by themselves.
+dashboards follow edits by themselves. After a save, the state of \
+sensor.cronchart_<chart> is the time of the last good fetch. cronchart/card and \
+cronchart/rows are for the browser.
 
 Example:
 {EXAMPLE}

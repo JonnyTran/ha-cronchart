@@ -81,16 +81,14 @@ async def _preview(hass: HomeAssistant, msg: dict, scrub) -> dict[str, Any]:
                 for ts in sorted(points)[-SHOWN:]
             ],
         }
-    values = got.variables
-    if not msg["full"]:
-        values = {k: _short(v, scrub) for k, v in values.items()}
+    values = {k: _short(v, scrub) for k, v in got.variables.items()}
     chart_id = doc["chart"]
     try:
-        card = chart.build_card(
-            chart_id, doc, f"sensor.cronchart_{chart_id}", list(shown), values
-        )
+        chart.build_card(chart_id, doc, "sensor.preview", list(shown), values)
     except (TypeError, KeyError, AttributeError) as err:
         raise ValueError(f"invalid card: {type(err).__name__}") from None
+    if "map" not in doc:
+        del values["records"]  # already shown as `records`
     return scrub(
         {
             "chart_id": chart_id,
@@ -108,7 +106,6 @@ async def _preview(hass: HomeAssistant, msg: dict, scrub) -> dict[str, Any]:
             "cursor": {"sent": got.sent, "next": got.newest},
             "keep": got.keep,
             "variables": values,
-            "card": card,
             **({"response": got.response} if msg["full"] else {}),
         }
     )
@@ -177,6 +174,25 @@ async def _rows(hass: HomeAssistant, msg: dict, scrub) -> list:
     return points
 
 
+class _IdOnly:
+    """Answers a save with the chart's id: the caller has just sent the YAML."""
+
+    def __init__(self, connection: websocket_api.ActiveConnection) -> None:
+        self.send_error = connection.send_error
+        self._send_result = connection.send_result
+
+    def send_result(self, msg_id: int, item: dict) -> None:
+        self._send_result(msg_id, {"id": item["id"]})
+
+
+class _ChartCommands(collection.DictStorageCollectionWebsocket):
+    async def ws_create_item(self, hass, connection, msg) -> None:
+        await super().ws_create_item(hass, _IdOnly(connection), msg)
+
+    async def ws_update_item(self, hass, connection, msg) -> None:
+        await super().ws_update_item(hass, _IdOnly(connection), msg)
+
+
 def _command(run, schema: dict, *decorators):
 
     async def handle(
@@ -209,7 +225,7 @@ COMMANDS = (
             probatio.Optional(
                 "full",
                 default=False,
-                description="Also return the whole response and uncut variables.",
+                description="Also return the whole response, e.g. to render the chart. Can be large.",
             ): bool,
         },
         websocket_api.require_admin,
@@ -246,7 +262,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, close)
     charts = hass.data[DATA_CHARTS] = document.ChartCollection(hass, db)
     await charts.async_load()
-    collection.DictStorageCollectionWebsocket(
+    _ChartCommands(
         charts,
         f"{DOMAIN}/charts",
         "chart",

@@ -99,8 +99,8 @@ async def test_get(hass, api, preview):
     assert result["cursor"]["next"] == result["records"]["first"][1]["date"]
     assert result["keep"] == 30 * 86400
     assert result["variables"] == {"currency": "USD"}
-    assert result["card"]["variables"] == {"currency": "USD"}
-    assert [s["name"] for s in result["card"]["series"]] == ["a", "b"]
+    assert list(result["points"]["series"]) == ["a", "b"]
+    assert "card" not in result
 
 
 @pytest.mark.parametrize(

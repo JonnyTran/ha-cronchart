@@ -201,17 +201,19 @@ async def test_crud(hass, send, hass_storage, reloads):
     await _setup(hass)
     text = "# kept as written\n" + _yaml()
     reply = await send("create", yaml=text)
-    assert reply["result"] == {"id": "api_usage", "yaml": text}
+    assert reply["result"] == {"id": "api_usage"}
     assert reloads == [entry.entry_id]
-    assert (await send("list"))["result"] == [reply["result"]]
+    assert (await send("list"))["result"] == [{"id": "api_usage", "yaml": text}]
 
     edited = _yaml(card={"graph_span": "7d"})
     reply = await send("update", chart_id="api_usage", yaml=edited)
-    assert reply["result"] == {"id": "api_usage", "yaml": edited}
+    assert reply["result"] == {"id": "api_usage"}
     assert reloads == [entry.entry_id] * 2
 
     await flush_store(hass.data[DATA_CHARTS].store)
-    assert hass_storage["cronchart.charts"]["data"]["items"] == [reply["result"]]
+    assert hass_storage["cronchart.charts"]["data"]["items"] == [
+        {"id": "api_usage", "yaml": edited}
+    ]
 
     assert (await send("delete", chart_id="api_usage"))["success"]
     assert reloads == [entry.entry_id] * 3

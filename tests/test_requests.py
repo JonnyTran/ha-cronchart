@@ -142,9 +142,10 @@ async def test_preview(hass, api, shop, hass_ws_client):
     assert set(short["requests"]) == {"spending", "budget"}
     assert short["requests"]["budget"]["params"] == {"per_page": 100}
     assert "request" not in short and "response" not in short
-    assert isinstance(short["variables"]["records"], str)
+    assert short["variables"] == {"total": 7}
+    assert short["records"]["first"][1] == RECORDS[1]
     full = (await send("preview", yaml=json.dumps(DOC), full=True))["result"]
-    assert full["card"]["variables"]["records"][1] == RECORDS[1]
+    assert full.keys() - short.keys() == {"response"}
     assert full["response"]["budget"] == shop["/v1/budget"]
     assert SECRET not in json.dumps([short, full])
 
