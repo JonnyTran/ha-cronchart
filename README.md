@@ -23,7 +23,7 @@ Connection `earthquakes`, URL `https://earthquake.usgs.gov`, no credentials.
 <!-- example:get -->
 ```yaml
 chart: earthquakes                 # also the connection and the dashboard card
-resource: /fdsnws/event/1/query
+path: /fdsnws/event/1/query
 params: {format: geojson, minmagnitude: 5.5, starttime: "{{ cursor }}"}
 cron: "*/15 * * * *"
 cursor:
@@ -47,7 +47,7 @@ Connection `hyperliquid`, URL `https://api.hyperliquid.xyz`, no credentials.
 ```yaml
 chart: btc_daily
 connection: hyperliquid            # shared by several charts
-resource: /info
+path: /info
 method: POST
 payload:                           # a mapping is sent as a JSON body
   type: candleSnapshot
@@ -67,15 +67,15 @@ card:
 
 ### Snapshot of several requests: spending against budget
 
-Without `map` a chart keeps no history: it shows the newest records, which need no dates. `requests` sends several requests over the one connection. `jq` then gets one object, `{spending: <response>, budget: <response>}`, and joins them into one record per row. If a request fails, the last good data stays.
+Without `map` a chart keeps no history: it shows the newest records, which need no dates. `requests` sends several requests. A `path` below the connection's URL gets its credentials. A whole URL, e.g. `path: https://api.example.com/rates`, gets none, so charts can join in any API that needs no key. `jq` then gets one object, `{spending: <response>, budget: <response>}`, and joins them into one record per row. If a request fails, the last good data stays.
 
 <!-- example:snapshot -->
 ```yaml
 chart: spending
 connection: my_budget
 requests:
-  spending: {resource: /spending}      # {"items": [{"id": 1, "name": "Food", "spent": 410, "normal": 500}]}
-  budget: {resource: /budget, params: {per_page: 100}}   # {"items": [{"id": 1, "amount": 600}]}
+  spending: {path: /spending}      # {"items": [{"id": 1, "name": "Food", "spent": 410, "normal": 500}]}
+  budget: {path: /budget, params: {per_page: 100}}   # {"items": [{"id": 1, "amount": 600}]}
 cron: "15 */3 * * *"
 jq: |
   (.budget.items | map({(.id | tostring): .amount}) | add // {}) as $budget
@@ -142,6 +142,10 @@ ha_set_integration(entry_id, ws_command="cronchart/charts/delete", ws_data={"cha
 
 Open dashboards follow new rows and template edits without a reload.
 
+## Updates
+
+When a new version renames a key, stored charts are converted at the next start, with their comments kept, and YAML with the old key is still accepted. The file with the charts changes only when a chart is next saved; after that, an older Cronchart skips the converted charts.
+
 ## Phone and desktop
 
 `card.responsive` has the syntax of [ApexCharts' `responsive`](https://apexcharts.com/docs/options/responsive/), but goes by the width of the card, not of the browser, and its `options` may hold any card key except `series`, `variables` and `type`. See the snapshot example. Lists are replaced, not merged. ApexCharts' own `apex_config.responsive` still works, by browser width.
@@ -196,14 +200,14 @@ Add to `apex_config` for other shapes:
 Requests
 
 - `cursor.format` is what is **sent** to the API. Values read from the response may be ISO text or epoch seconds or milliseconds whatever it is (numbers inside text only with `s` or `ms`).
-- `resource` is a path below the connection's URL. Redirects are refused.
+- `path` is below the connection's URL, or a whole `http(s)://` URL. Query values go in `params`. Redirects are refused.
 - No pagination: an API that returns newest first and truncates can leave gaps.
 - Responses and `jq` output are capped at 10 MB; `jq` has 5 seconds and 256 MB.
 - `align` uses UTC days. If the API's days follow another zone, set `lag: 1d`. Dates without a zone are read in Home Assistant's time zone.
 
 Secrets
 
-- Enter an API key in the connection form (headers, query parameters or basic auth), not in the chart YAML. It is added to every request. `!secret` and templates are not supported.
+- Enter an API key in the connection form (headers, query parameters or basic auth), not in the chart YAML. It is added to every request below the connection's URL, never to a `path` that is a whole URL, even on the same host. `!secret` and templates are not supported.
 - Do not put secrets in the base URL path; use headers, query parameters or basic auth.
 - Secrets under 4 characters are not removed from output.
 - Home Assistant stores credentials in plaintext, and they are visible while typed into the form.

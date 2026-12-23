@@ -17,7 +17,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.util import slugify
 
-from . import chart, fetch
+from . import chart, fetch, migrate
 from .const import DOMAIN, SHOWN_CHARS
 from .db import Database
 
@@ -41,7 +41,7 @@ def _timeout(value: Any) -> float:
 
 
 REQUEST = {
-    probatio.Required("resource"): str,
+    probatio.Required("path"): str,
     probatio.Optional("method", default="GET"): probatio.In(["GET", "POST"]),
     probatio.Optional("params", default=dict): {str: probatio.Any(_scalar, [_scalar])},
     probatio.Optional("payload"): probatio.Any(dict, str),
@@ -94,17 +94,12 @@ _Loader.yaml_implicit_resolvers = {
 
 def parse(text: str) -> dict[str, Any]:
     try:
-        document = yaml.load(text, Loader=_Loader)
+        document = yaml.load(migrate.upgrade(text), Loader=_Loader)
     except yaml.MarkedYAMLError as err:
         line = f" at line {err.problem_mark.line + 1}" if err.problem_mark else ""
         raise ValueError(f"bad YAML{line}: {err.problem}") from None
     except (yaml.YAMLError, ValueError) as err:
         raise ValueError(f"bad YAML: {type(err).__name__}") from None
-    # charts stored before `chart` existed have a free-text `name`
-    if isinstance(document, dict) and "chart" not in document:
-        if isinstance(name := document.get("name"), str):
-            document = {k: v for k, v in document.items() if k != "name"}
-            document["chart"] = slugify(name)
     several = isinstance(document, dict) and "requests" in document
     try:
         doc = (SEVERAL_REQUESTS if several else ONE_REQUEST)(document)
@@ -139,7 +134,7 @@ def requests(doc: dict) -> dict[str | None, dict]:
 def check(doc: dict, url: str) -> float:
     """Everything that can be checked without a request; returns keep in seconds."""
     for request in requests(doc).values():
-        fetch.build_url(url, request["resource"])
+        fetch.build_url(url, request["path"])
     try:
         next(CronSim(doc["cron"], datetime(2020, 1, 1)))
     except (CronSimError, StopIteration):
@@ -193,6 +188,10 @@ class ChartCollection(collection.DictStorageCollection):
         # added after loading, so that loading reloads nothing
         self.async_add_listener(self._changed)
 
+    def _deserialize_item(self, data: dict) -> dict:
+        # only in memory: the file keeps the old format until a chart is next saved
+        return data | {"yaml": migrate.upgrade(data["yaml"])}
+
     def ids(self, connection: str) -> list[str]:
         """The charts of one connection."""
         return [
@@ -230,7 +229,7 @@ class ChartCollection(collection.DictStorageCollection):
         # no await from here to the insert, or core would add a "_2" suffix
         if doc["chart"] in self.data:
             raise ValueError(f"a chart named {doc['chart']!r} already exists")
-        return data
+        return {"yaml": migrate.upgrade(data["yaml"])}
 
     def _get_suggested_id(self, info: dict) -> str:
         return parse(info["yaml"])["chart"]
@@ -247,7 +246,7 @@ class ChartCollection(collection.DictStorageCollection):
         old = _stored(current)
         if old is None or chart.needs_reset(old, doc):
             self._pending_cursor_reset.add(chart_id)
-        return current | update_data
+        return current | {"yaml": migrate.upgrade(update_data["yaml"])}
 
     async def _changed(self, change_type: str, chart_id: str, item: dict) -> None:
         connection = (_stored(item) or {}).get("connection")

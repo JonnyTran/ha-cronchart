@@ -122,33 +122,56 @@ def scrubber(entries: list[ConfigEntry]):
     return scrub
 
 
-def build_url(base: str, resource: str) -> URL:
-    """Join a chart's resource below the connection's base path."""
-    decoded = resource
+def external(path: str) -> bool:
+    """Whether a path is a URL of its own, which never gets the credentials."""
+    return re.match(r"https?://", path, re.IGNORECASE) is not None
+
+
+def _external_url(path: str) -> URL:
+    try:
+        url = URL(path)
+        valid = url.host and url.user is None and url.password is None
+    except ValueError:
+        valid = False
+    if not valid or set("?#\\") & set(path) or any(c <= " " for c in path):
+        raise FetchError(
+            "'path' is not a plain URL: give a host, and no user, password, query, "
+            "fragment, backslash or space"
+        )
+    return url
+
+
+def build_url(base: str, path: str) -> URL:
+    """A chart's path below the connection's base URL, or the URL it is itself."""
+    if external(path):
+        return _external_url(path)
+    decoded = path
     while (once := unquote(decoded)) != decoded:
         decoded = once
     if (
         re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:|//", decoded)
-        or set("?#") & set(resource)
+        or set("?#") & set(path)
         or "\\" in decoded
-        or any(c <= " " for c in resource)
+        or any(c <= " " for c in path)
         or any(s.partition(";")[0] in (".", "..") for s in decoded.split("/"))
     ):
         raise FetchError(
-            "'resource' must be a path below the connection URL: no scheme, host, "
-            "query, fragment, backslash, space or dot segments"
+            "'path' must be below the connection URL, or start with http:// or "
+            "https://: no query, fragment, backslash, space or dot segments"
         )
     root = URL(base)
-    url = URL(f"{base.rstrip('/')}/{resource.lstrip('/')}")
+    url = URL(f"{base.rstrip('/')}/{path.lstrip('/')}")
     if url.origin() != root.origin() or not url.raw_path.startswith(
         root.raw_path.rstrip("/") + "/"
     ):
-        raise FetchError("'resource' leaves the connection URL")
+        raise FetchError("'path' leaves the connection URL")
     return url
 
 
-def merge(data, headers: dict, params: dict) -> tuple[dict, dict]:
+def merge(data, path: str, headers: dict, params: dict) -> tuple[dict, dict]:
     """Add the connection's headers, params and basic auth; they win."""
+    if external(path):
+        return headers, params
     own = dict(data[CONF_HEADERS])
     if data[CONF_USERNAME] or data[CONF_PASSWORD]:
         own["Authorization"] = f"Basic {_basic(data)}"
@@ -163,7 +186,7 @@ async def request(
     hass: HomeAssistant,
     entry: ConfigEntry,
     method: str,
-    resource: str,
+    path: str,
     *,
     headers: dict,
     params: dict,
@@ -171,9 +194,10 @@ async def request(
     timeout: float,
 ):
     """Send one request and return the decoded JSON response."""
-    url = build_url(entry.data[CONF_URL], resource)
-    path = url.raw_path
-    headers, params = merge(entry.data, headers, params)
+    url = build_url(entry.data[CONF_URL], path)
+    headers, params = merge(entry.data, path, headers, params)
+    own = not external(path)
+    path = url.raw_path if own else str(url)
     body = bytearray()
     try:
         async with async_get_clientsession(hass).request(
@@ -192,7 +216,7 @@ async def request(
                 raise FetchError(
                     f"HTTP {status} redirect from {path} refused, new URL: {target}"
                 )
-            if status == 401:
+            if status == 401 and own:
                 entry.async_start_reauth(hass)
                 raise FetchError(f"HTTP 401 from {path}: reauthentication started")
             if status == 429:

@@ -60,7 +60,7 @@ def _yaml(**changes):
         {
             "chart": "api_usage",
             "connection": "my_api",
-            "resource": "/usage",
+            "path": "/usage",
             "cron": YEARLY,
             "params": {"since": "{{ cursor }}"},
             "cursor": {"select": "$.data[*].date"},
@@ -266,7 +266,7 @@ async def test_edits(hass, api, usage):
     assert await _state(hass) == state
 
     usage.records = []
-    await _edit(hass, resource="/other")
+    await _edit(hass, path="/other")
     assert [r.path for r, _ in usage.seen] == ["/v1/usage", "/v1/other"]
     assert await _rows(hass) == [5]
 
@@ -274,7 +274,7 @@ async def test_edits(hass, api, usage):
 async def test_reset_refetches_even_if_the_new_request_fails(hass, api, usage):
     await _start(hass, api)
     api.reply = lambda request: web.Response(status=500)
-    await _edit(hass, resource="/other")
+    await _edit(hass, path="/other")
     state = await _state(hass)
     assert (state.cursor, state.last_run) == (None, None)
     assert hass.states.get(ENTITY).state == "unknown"

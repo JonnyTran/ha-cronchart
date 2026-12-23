@@ -42,11 +42,13 @@ def _short(value: Any, scrub) -> Any:
 
 
 def _sent(entry: ConfigEntry, request: dict) -> dict[str, Any]:
-    headers, query = fetch.merge(entry.data, request["headers"], request["params"])
-    own_headers, own_params = fetch.merge(entry.data, {}, {})
+    headers, query = fetch.merge(
+        entry.data, request["path"], request["headers"], request["params"]
+    )
+    own_headers, own_params = fetch.merge(entry.data, request["path"], {}, {})
     sent = {
         "method": request["method"],
-        "url": str(fetch.build_url(entry.data["url"], request["resource"])),
+        "url": str(fetch.build_url(entry.data["url"], request["path"])),
         "headers": headers | dict.fromkeys(own_headers, fetch.REDACTED),
         "params": query | dict.fromkeys(own_params, fetch.REDACTED),
         "timeout": request["timeout"],

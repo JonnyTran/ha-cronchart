@@ -51,7 +51,7 @@ def preview(hass, hass_ws_client):
             doc = {
                 "chart": "api_usage",
                 "connection": "my_api",
-                "resource": "/usage",
+                "path": "/usage",
                 "cron": "*/15 * * * *",
                 "select": "$.data[*]",
                 "map": {"x": "date", "y": "tokens", "split_by": "model"},
@@ -183,9 +183,18 @@ async def test_unloaded_connection(hass, api, preview):
 
 
 @pytest.mark.parametrize(
-    "resource",
+    "path",
     [
-        "https://evil.example/x",
+        "https://user:pass@h/x",
+        "https://user@h/x",
+        "https://h/x?a=1",
+        "https://h/x#a",
+        "https://h/a b",
+        "https://h\\@evil.example/x",
+        "https://h:99999/x",
+        "https://",
+        "https:///x",
+        "ftp://h/x",
         "HTTP:evil",
         "//evil.example/x",
         "%2F%2Fevil.example/x",
@@ -203,23 +212,24 @@ async def test_unloaded_connection(hass, api, preview):
         "a/./b",
     ],
 )
-async def test_resource_refused(hass, api, preview, resource):
+async def test_path_refused(hass, api, preview, path):
     await _connect(hass, api.url)
-    assert "resource" in await _error(preview, resource=resource)
+    assert "'path'" in await _error(preview, path=path)
     assert not api.seen
 
 
 @pytest.mark.parametrize(
-    ("base", "resource", "url"),
+    ("base", "path", "url"),
     [
         ("https://h/v1", "/usage", "https://h/v1/usage"),
         ("https://h/v1/", "usage", "https://h/v1/usage"),
+        ("https://h/v1", "HTTPS://other:81/x", "https://other:81/x"),
         ("https://h", "/a:b/c", "https://h/a:b/c"),
         ("https://h:8443/v1", "@evil.example", "https://h:8443/v1/@evil.example"),
     ],
 )
-def test_build_url(base, resource, url):
-    assert str(fetch.build_url(base, resource)) == url
+def test_build_url(base, path, url):
+    assert str(fetch.build_url(base, path)) == url
 
 
 async def test_connection_wins(hass, api, preview):
@@ -457,7 +467,7 @@ async def test_secrets_never_shown(hass, api, preview, caplog, auth):
         await preview(map={"x": "note", "y": "tokens"}),
         await preview(map={"x": "date", "y": HEADER}),
         await preview(jq=".[0].note | error"),
-        await preview(resource=f"{TOKEN}?x"),
+        await preview(path=f"{TOKEN}?x"),
         await preview(f"name: !{TOKEN} x"),
     ]
 

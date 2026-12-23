@@ -115,7 +115,7 @@ async def async_collect(
             hass,
             entry,
             request["method"],
-            request["resource"],
+            request["path"],
             headers=request["headers"],
             params=request["params"],
             payload=request["payload"],

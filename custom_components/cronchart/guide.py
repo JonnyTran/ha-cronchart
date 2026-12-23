@@ -2,7 +2,7 @@
 
 EXAMPLE = """\
 chart: earthquakes
-resource: /fdsnws/event/1/query
+path: /fdsnws/event/1/query
 params: {format: geojson, minmagnitude: 5.5, starttime: "{{ cursor }}"}
 cron: "*/15 * * * *"
 cursor: {select: "$.features[*].properties.time", format: iso, lag: 1h}
@@ -29,11 +29,12 @@ Example:
 Keys:
 - chart: id, lower case with underscores. Cannot change later.
 - connection: unique_id of a cronchart config entry; default: same as chart. The \
-entry holds the base URL and the credentials and adds them to every request. \
+entry holds the base URL and the credentials and adds them to every request below it. \
 Never put secrets in the YAML; !secret and Jinja templates do not work.
-- resource: path below the base URL, without a query.
-- requests: instead of resource and the keys of the next line, several requests \
-over the one connection, {{name: {{resource: ..., params: ...}}}}. cursor, select, jq \
+- path: below the base URL, without a query. Or a whole http(s):// URL of another \
+service: that request gets nothing from the connection, so only for APIs without a key.
+- requests: instead of path and the keys of the next line, several requests \
+of one or more services, {{name: {{path: ..., params: ...}}}}. cursor, select, jq \
 and variables then read one object, {{name: response}}. If one fails, nothing is saved.
 - method: GET (default) or POST. params: query. payload: POST only, a mapping \
 (sent as JSON) or a string. headers: not for secrets. timeout: seconds, default 10.

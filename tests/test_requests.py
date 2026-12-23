@@ -17,8 +17,8 @@ DOC = {
     "connection": "my_api",
     "cron": YEARLY,
     "requests": {
-        "spending": {"resource": "/spending"},
-        "budget": {"resource": "/budget", "params": {"per_page": 100}},
+        "spending": {"path": "/spending"},
+        "budget": {"path": "/budget", "params": {"per_page": 100}},
     },
     "jq": """
       (.budget.items | map({(.id): .amount}) | add) as $budget
@@ -93,7 +93,7 @@ async def test_new_records_change_the_revision(hass, api, shop):
 
 async def test_history_becomes_a_snapshot(hass, api, shop):
     doc = {k: v for k, v in DOC.items() if k not in ("requests", "jq", "variables")}
-    doc |= {"resource": "/spending", "select": "$.items[*]"}
+    doc |= {"path": "/spending", "select": "$.items[*]"}
     await _start(hass, api, doc | {"jq": "map(. + {t: now})", "map": {"x": "t", "y": "spent"}})
     assert await hass.data[DATA_DB].async_count("api_usage") == 1
     await hass.data[DATA_CHARTS].async_update_item("api_usage", {"yaml": json.dumps(doc)})
@@ -108,7 +108,7 @@ async def test_history_becomes_a_snapshot(hass, api, shop):
 )
 async def test_without_jq(hass, api, shop, select, records):
     doc = {k: v for k, v in DOC.items() if k not in ("requests", "jq")}
-    doc |= {"resource": "/spending", "variables": {}}
+    doc |= {"path": "/spending", "variables": {}}
     await _start(hass, api, doc | ({"select": select} if select else {}))
     state = await hass.data[DATA_DB].async_state("api_usage")
     whole = [shop["/v1/spending"]]
@@ -125,6 +125,35 @@ async def test_one_cursor_for_all_requests(hass, api, shop):
     entry = await _start(hass, api, doc)
     await _tick(hass, entry)
     assert [r.query["since"] for r, _ in api.seen] == ["first"] * 2 + ["2026-01-01T00:00:00Z"] * 2
+
+
+async def test_another_service_gets_no_credentials(hass, api, shop, hass_ws_client):
+    entry = _connection(hass, api.url)
+    login = {"params": {"key": SECRET}, "username": "someone", "password": "pass-word"}
+    hass.config_entries.async_update_entry(entry, data={**entry.data, **login})
+    assert await async_setup_component(hass, DOMAIN, {})
+    client = await hass_ws_client(hass)
+    other = {"path": f"{api.url}/budget", "params": {"a": 1}, "headers": {"X-Own": "b"}}
+    doc = DOC | {"requests": DOC["requests"] | {"budget": other}}
+
+    async def preview():
+        await client.send_json_auto_id({"type": "cronchart/preview", "yaml": json.dumps(doc)})
+        return await client.receive_json()
+
+    result = (await preview())["result"]
+    first, second = (request for request, _ in api.seen)
+    assert first.headers["X-API-Key"] == first.query["key"] == SECRET
+    assert "Authorization" in first.headers
+    assert second.query == {"a": "1"}
+    assert second.headers["X-Own"] == "b"
+    assert not {"X-API-Key", "Authorization"} & set(second.headers)
+    assert result["requests"]["budget"]["headers"] == {"X-Own": "b"}
+    assert result["requests"]["budget"]["params"] == {"a": 1}
+
+    shop["/v1/budget"] = web.Response(status=401)
+    assert (await preview())["error"]["message"] == f"HTTP 401 from {api.url}/budget"
+    await hass.async_block_till_done()
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
 
 async def test_preview(hass, api, shop, hass_ws_client):
@@ -153,12 +182,12 @@ async def test_preview(hass, api, shop, hass_ws_client):
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"resource": "/x"}, "resource"),
+        ({"path": "/x"}, "path"),
         ({"timeout": 5}, "timeout"),
         ({"requests": {}}, "requests"),
-        ({"requests": {"bad-name": {"resource": "/x"}}}, "bad-name"),
-        ({"requests": {"a": {"resource": "/x", "payload": "x"}}}, "method: POST"),
-        ({"requests": {"a": {"resource": "/x", "headers": {"Host": "x"}}}}, "Host"),
+        ({"requests": {"bad-name": {"path": "/x"}}}, "bad-name"),
+        ({"requests": {"a": {"path": "/x", "payload": "x"}}}, "method: POST"),
+        ({"requests": {"a": {"path": "/x", "headers": {"Host": "x"}}}}, "Host"),
         ({"variables": {"records": "$.a"}}, "variables.records"),
     ],
 )
@@ -167,7 +196,7 @@ def test_invalid(changes, message):
         document.parse(json.dumps(DOC | changes))
 
 
-def test_every_resource_is_checked():
-    doc = document.parse(json.dumps(DOC | {"requests": {"a": {"resource": "/x"}, "b": {"resource": "/../x"}}}))
-    with pytest.raises(Exception, match="path below"):
+def test_every_path_is_checked():
+    doc = document.parse(json.dumps(DOC | {"requests": {"a": {"path": "/x"}, "b": {"path": "/../x"}}}))
+    with pytest.raises(Exception, match="must be below"):
         document.check(doc, "https://example.com/v1")

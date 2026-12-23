@@ -34,7 +34,7 @@ def keep_seconds(chart):
     bucket = max([0, *(seconds(s["group_by"]["duration"]) for s in series if "duration" in s.get("group_by", {}))])
     return base - back - offset + bucket
 
-REFETCH = ("connection", "requests", "method", "resource", "params", "payload", "headers", "cursor", "select", "jq", "map")
+REFETCH = ("connection", "requests", "method", "path", "params", "payload", "headers", "cursor", "select", "jq", "map")
 
 def needs_reset(old, new):
     """Whether an edit means stored rows must be fetched again."""

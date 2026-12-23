@@ -26,7 +26,7 @@ def _doc(**changes):
     return {
         "chart": "api_usage",
         "connection": "my_api",
-        "resource": "/usage",
+        "path": "/usage",
         "cron": "*/15 * * * *",
         "select": "$.data[*]",
         "map": {"x": "date", "y": "tokens"},
@@ -165,7 +165,7 @@ async def test_corrupt_file_is_kept(hass):
     [
         ({"connection": "other"}, True),
         ({"method": "POST"}, True),
-        ({"resource": "/x"}, True),
+        ({"path": "/x"}, True),
         ({"params": {"a": 1}}, True),
         ({"payload": "x"}, True),
         ({"headers": {"a": "b"}}, True),
@@ -247,7 +247,7 @@ async def test_admin_only(hass, send, hass_read_only_access_token, command, data
         ("a: [", "bad YAML"),
         (_yaml(surprise=1), "surprise"),
         (_yaml(connection="nope"), "unknown connection"),
-        (_yaml(resource="../x"), "resource"),
+        (_yaml(path="../x"), "path"),
         (_yaml(keep="7 bananas"), "duration"),
         (_yaml(keep="0d"), "above 0"),
         (_yaml(cursor={"select": "$.a", "lag": "soon"}), "duration"),
@@ -317,6 +317,25 @@ async def test_old_name_key_still_works(hass, send):
     old = json.dumps(doc | {"name": "API usage"})
     assert document.parse(old) == document.parse(_yaml())
     assert (await send("update", chart_id="api_usage", yaml=old))["success"]
+    assert '"chart": "api_usage"' in hass.data[DATA_CHARTS].data["api_usage"]["yaml"]
+
+
+async def test_stored_old_formats_are_converted(hass, send, hass_storage, reloads):
+    text = """name: API usage  # mine
+connection: my_api
+resource: /usage
+cron: 0 * * * *
+card: {}
+"""
+    items = [{"id": "api_usage", "yaml": text}]
+    hass_storage["cronchart.charts"] = {
+        "version": 1, "key": "cronchart.charts", "data": {"items": items},
+    }
+    _connection(hass)
+    await _setup(hass)
+    new = text.replace("name: API usage", 'chart: "api_usage"').replace("resource", "path")
+    assert (await send("list"))["result"] == [{"id": "api_usage", "yaml": new}]
+    assert hass_storage["cronchart.charts"]["data"]["items"] == items
 
 
 async def test_concurrent_creates_make_one_chart(hass):
@@ -343,7 +362,7 @@ async def test_edit_and_delete_rows(hass, send, reloads):
     await send("update", chart_id="api_usage", yaml=_yaml(cron="0 * * * *"))
     assert (await database.async_state("api_usage")).cursor == 5
 
-    await send("update", chart_id="api_usage", yaml=_yaml(resource="/other"))
+    await send("update", chart_id="api_usage", yaml=_yaml(path="/other"))
     assert (await database.async_state("api_usage")).cursor is None
     assert await database.async_count("api_usage") == 2
 
