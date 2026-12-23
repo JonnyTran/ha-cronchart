@@ -461,7 +461,7 @@ With [ha_mcp](https://github.com/homeassistant-ai/ha-mcp) connected to your assi
 
 **You** add the connection first (step 4 above) and type the API key into that form. Never paste a key into the chat or the YAML.
 
-A prompt that works for a new API:
+Example prompt for a new API:
 
 ```text
 Using ha_mcp and my Cronchart connection "my_budget", chart this month's spending per
