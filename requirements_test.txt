@@ -1,4 +1,0 @@
-pytest-homeassistant-custom-component==0.13.375
-jsonpath-rfc9535==2.2.0
-# HA's own constraint; newer releases break the plugin's bluetooth mock
-habluetooth==7.1.2
