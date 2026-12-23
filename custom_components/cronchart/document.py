@@ -41,8 +41,8 @@ def _timeout(value: Any) -> float:
 
 CHART_SCHEMA = probatio.Schema(
     {
-        probatio.Required("name"): str,
-        probatio.Required("connection"): str,
+        probatio.Required("chart"): str,
+        probatio.Optional("connection"): str,
         probatio.Required("resource"): str,
         probatio.Optional("method", default="GET"): probatio.In(["GET", "POST"]),
         probatio.Optional("params", default=dict): {
@@ -94,12 +94,21 @@ def parse(text: str) -> dict[str, Any]:
         raise ValueError(f"bad YAML{line}: {err.problem}") from None
     except (yaml.YAMLError, ValueError) as err:
         raise ValueError(f"bad YAML: {type(err).__name__}") from None
+    # charts stored before `chart` existed have a free-text `name`
+    if isinstance(document, dict) and "chart" not in document:
+        if isinstance(name := document.get("name"), str):
+            document = {k: v for k, v in document.items() if k != "name"}
+            document["chart"] = slugify(name)
     try:
         doc = CHART_SCHEMA(document)
     except probatio.Invalid as err:
         raise ValueError(f"invalid chart: {err}") from None
-    if slugify(doc["name"]) in ("", "unknown"):
-        raise ValueError("invalid chart: 'name' needs letters or digits")
+    if doc["chart"] in ("", "unknown") or doc["chart"] != slugify(doc["chart"]):
+        raise ValueError(
+            "invalid chart: 'chart' must be lower case letters, digits and "
+            "underscores, e.g. my_chart"
+        )
+    doc.setdefault("connection", doc["chart"])
     if doc["method"] == "GET" and "payload" in doc:
         raise ValueError("invalid chart: 'payload' needs method: POST")
     cursor = doc.get("cursor", {})
@@ -165,14 +174,13 @@ class ChartCollection(collection.DictStorageCollection):
         # added after loading, so that loading reloads nothing
         self.async_add_listener(self._changed)
 
-    def names(self, connection: str) -> dict[str, str]:
-        """Chart ids and names of one connection."""
-        docs = {chart_id: _stored(item) for chart_id, item in self.data.items()}
-        return {
-            chart_id: doc["name"]
-            for chart_id, doc in docs.items()
-            if doc and doc["connection"] == connection
-        }
+    def ids(self, connection: str) -> list[str]:
+        """The charts of one connection."""
+        return [
+            chart_id
+            for chart_id, item in self.data.items()
+            if (doc := _stored(item)) and doc["connection"] == connection
+        ]
 
     async def _validate(self, text: str, item: dict | None) -> dict:
         entries = self.hass.config_entries
@@ -198,30 +206,25 @@ class ChartCollection(collection.DictStorageCollection):
             raise ValueError(f"cannot save chart: {type(err).__name__}") from None
         return doc
 
-    def _check_name(self, name: str, chart_id: str | None) -> None:
-        slug = slugify(name)
-        for other_id, item in self.data.items():
-            if other_id == chart_id:
-                continue
-            other = _stored(item)
-            if slug == other_id or (other and slug == slugify(other["name"])):
-                raise ValueError(f"a chart named {slug!r} already exists")
-
     async def _process_create_data(self, data: dict) -> dict:
         doc = await self._validate(data["yaml"], None)
         # no await from here to the insert, or core would add a "_2" suffix
-        self._check_name(doc["name"], None)
+        if doc["chart"] in self.data:
+            raise ValueError(f"a chart named {doc['chart']!r} already exists")
         return data
 
     def _get_suggested_id(self, info: dict) -> str:
-        return parse(info["yaml"])["name"]
+        return parse(info["yaml"])["chart"]
 
     async def _update_data(self, item: dict, update_data: dict) -> dict:
         chart_id = item["id"]
         doc = await self._validate(update_data["yaml"], item)
         if (current := self.data.get(chart_id)) is None:
             raise collection.ItemNotFound(chart_id)
-        self._check_name(doc["name"], chart_id)
+        if doc["chart"] != chart_id:
+            raise ValueError(
+                f"'chart' must stay {chart_id!r}: to rename, delete and create it"
+            )
         old = _stored(current)
         if old is None or chart.needs_reset(old, doc):
             self._pending_cursor_reset.add(chart_id)

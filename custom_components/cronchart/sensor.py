@@ -27,7 +27,7 @@ class ChartSensor(CoordinatorEntity[ChartCoordinator], SensorEntity):
         super().__init__(coordinator)
         self.entity_id = f"sensor.cronchart_{coordinator.chart_id}"
         self._attr_unique_id = coordinator.chart_id
-        self._attr_name = coordinator.doc["name"]
+        self._attr_name = coordinator.chart_id
 
     @property
     def available(self) -> bool:

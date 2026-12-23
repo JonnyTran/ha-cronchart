@@ -12,7 +12,7 @@
           "password": "Password"
         },
         "data_description": {
-          "name": "Charts refer to the connection by this name in lower case with underscores: \"My API\" becomes my_api.",
+          "name": "For one chart, use the chart's name, e.g. earthquakes. Charts that share this connection refer to it with `connection:`, in lower case with underscores.",
           "url": "http or https, without credentials, query or fragment.",
           "headers": "YAML mapping, for example `X-API-Key: abc123`.",
           "params": "YAML mapping sent with every request, for example `api_key: abc123`.",

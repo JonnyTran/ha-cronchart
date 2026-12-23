@@ -58,7 +58,7 @@ def usage(api):
 def _yaml(**changes):
     return json.dumps(
         {
-            "name": "API usage",
+            "chart": "api_usage",
             "connection": "my_api",
             "resource": "/usage",
             "cron": YEARLY,
@@ -141,7 +141,7 @@ async def test_first_tick_and_second_tick_sends_the_cursor(hass, api, usage):
     assert state.variables == {"currency": "USD"}
     sensor = hass.states.get(ENTITY)
     assert datetime.fromisoformat(sensor.state).timestamp() == state.last_run
-    assert sensor.attributes["friendly_name"] == "API usage"
+    assert sensor.attributes["friendly_name"] == "api_usage"
     assert sensor.attributes["cursor"] == state.cursor
     assert sensor.attributes["rows"] == 1
     registered = er.async_get(hass).async_get(ENTITY)
@@ -261,10 +261,9 @@ async def test_prune_at_keep(hass, api, usage):
 async def test_edits(hass, api, usage):
     await _start(hass, api)
     state = await _state(hass)
-    await _edit(hass, cron="0 0 2 1 *", name="Renamed", card={"graph_span": "7d"})
+    await _edit(hass, cron="0 0 2 1 *", card={"graph_span": "7d"})
     assert len(usage.since) == 1
     assert await _state(hass) == state
-    assert _attributes(hass)["friendly_name"] == "Renamed"
 
     usage.records = []
     await _edit(hass, resource="/other")
@@ -497,7 +496,7 @@ async def test_stale_tick_is_dropped(hass, api, usage, change, monkeypatch):
     if change == "delete":
         await charts.async_delete_item("api_usage")
     else:
-        await charts.async_update_item("api_usage", {"yaml": _yaml(name="New")})
+        await charts.async_update_item("api_usage", {"yaml": _yaml(cron="1 * * * *")})
     release.set()
     await tick
     assert await _state(hass) == (before if change == "edit" else None)
@@ -540,7 +539,7 @@ async def test_broken_charts_are_skipped(hass, api, usage, hass_storage, caplog)
         "data": {
             "items": [
                 {"id": "broken", "yaml": "a: ["},
-                {"id": "bad_cron", "yaml": _yaml(name="Bad cron", cron="daily")},
+                {"id": "bad_cron", "yaml": _yaml(chart="bad_cron", cron="daily")},
                 {"id": "api_usage", "yaml": _yaml()},
             ]
         },

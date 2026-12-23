@@ -78,7 +78,7 @@ async def test_pick_a_chart_and_deleted_meanwhile(hass):
     entry = _connection(hass)
     await _setup(hass)
     await _create(hass)
-    second = await _create(hass, name="Second")
+    second = await _create(hass, chart="second")
 
     flow = await _open(hass, entry)
     assert flow["step_id"] == "init"

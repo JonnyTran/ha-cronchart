@@ -24,7 +24,7 @@ def _enable(enable_custom_integrations):
 
 def _doc(**changes):
     return {
-        "name": "API usage",
+        "chart": "api_usage",
         "connection": "my_api",
         "resource": "/usage",
         "cron": "*/15 * * * *",
@@ -178,7 +178,7 @@ async def test_corrupt_file_is_kept(hass):
         ({"card": {"graph_span": "7d"}}, False),
         ({"card": {"graph_span": "30d", "yaxis": []}}, False),
         ({"keep": "1d"}, False),
-        ({"name": "Other"}, False),
+        ({"chart": "other"}, False),
         ({"cron": "0 * * * *"}, False),
         ({"variables": {"a": "$.a"}}, False),
         ({"timeout": 20}, False),
@@ -197,9 +197,9 @@ async def test_crud(hass, send, hass_storage, reloads):
     assert reloads == [entry.entry_id]
     assert (await send("list"))["result"] == [reply["result"]]
 
-    renamed = _yaml(name="Renamed")
-    reply = await send("update", chart_id="api_usage", yaml=renamed)
-    assert reply["result"] == {"id": "api_usage", "yaml": renamed}
+    edited = _yaml(card={"graph_span": "7d"})
+    reply = await send("update", chart_id="api_usage", yaml=edited)
+    assert reply["result"] == {"id": "api_usage", "yaml": edited}
     assert reloads == [entry.entry_id] * 2
 
     await flush_store(hass.data[DATA_CHARTS].store)
@@ -208,7 +208,7 @@ async def test_crud(hass, send, hass_storage, reloads):
     assert (await send("delete", chart_id="api_usage"))["success"]
     assert reloads == [entry.entry_id] * 3
     assert (await send("list"))["result"] == []
-    reply = await send("update", chart_id="api_usage", yaml=renamed)
+    reply = await send("update", chart_id="api_usage", yaml=edited)
     assert reply["error"]["code"] == "not_found"
 
 
@@ -280,16 +280,33 @@ async def test_name_collision(hass, send):
     _connection(hass)
     await _setup(hass)
     await send("create", yaml=_yaml())
-    reply = await send("create", yaml=_yaml(name="api usage"))
+    reply = await send("create", yaml=_yaml())
     assert "already exists" in reply["error"]["message"]
-    await send("create", yaml=_yaml(name="Second"))
+    await send("create", yaml=_yaml(chart="second"))
     reply = await send("update", chart_id="second", yaml=_yaml())
-    assert "already exists" in reply["error"]["message"]
-    await send("update", chart_id="api_usage", yaml=_yaml(name="Third"))
-    for name in ("Third", "API usage"):
-        reply = await send("create", yaml=_yaml(name=name))
-        assert "already exists" in reply["error"]["message"]
+    assert "must stay 'second'" in reply["error"]["message"]
     assert [c["id"] for c in (await send("list"))["result"]] == ["api_usage", "second"]
+
+
+async def test_connection_defaults_to_the_chart_name(hass, send):
+    _connection(hass, "api_usage")
+    await _setup(hass)
+    doc = _doc()
+    del doc["connection"]
+    text = json.dumps(doc)
+    assert document.parse(text)["connection"] == "api_usage"
+    assert (await send("create", yaml=text))["success"]
+
+
+async def test_old_name_key_still_works(hass, send):
+    _connection(hass)
+    await _setup(hass)
+    await send("create", yaml=_yaml())
+    doc = _doc()
+    del doc["chart"]
+    old = json.dumps(doc | {"name": "API usage"})
+    assert document.parse(old) == document.parse(_yaml())
+    assert (await send("update", chart_id="api_usage", yaml=old))["success"]
 
 
 async def test_concurrent_creates_make_one_chart(hass):
@@ -357,7 +374,7 @@ async def test_charts_load_and_outlive_their_connection(
         "key": "cronchart.charts",
         "data": {
             "items": [
-                {"id": "orphan", "yaml": _yaml(name="Orphan", connection="gone")},
+                {"id": "orphan", "yaml": _yaml(chart="orphan", connection="gone")},
                 {"id": "broken", "yaml": "a: ["},
             ]
         },
@@ -368,16 +385,16 @@ async def test_charts_load_and_outlive_their_connection(
     assert [c["id"] for c in (await send("list"))["result"]] == ["orphan", "broken"]
 
     await send("create", yaml=_yaml())
-    edited = _yaml(name="Orphan", connection="gone", cron="0 * * * *")
+    edited = _yaml(chart="orphan", connection="gone", cron="0 * * * *")
     assert (await send("update", chart_id="orphan", yaml=edited))["success"]
-    assert (await send("update", chart_id="broken", yaml=_yaml(name="Broken")))[
+    assert (await send("update", chart_id="broken", yaml=_yaml(chart="broken")))[
         "success"
     ]
 
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert len((await send("list"))["result"]) == 3
-    reply = await send("create", yaml=_yaml(name="New"))
+    reply = await send("create", yaml=_yaml(chart="new"))
     assert "unknown connection" in reply["error"]["message"]
     for chart_id in ("orphan", "broken", "api_usage"):
         assert (await send("delete", chart_id=chart_id))["success"]

@@ -26,7 +26,6 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.selector import (
     ObjectSelector,
-    SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     TemplateSelector,
@@ -203,17 +202,16 @@ class ChartOptionsFlow(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        names = self.hass.data[DATA_CHARTS].names(self.config_entry.unique_id)
-        if not names:
+        ids = self.hass.data[DATA_CHARTS].ids(self.config_entry.unique_id)
+        if not ids:
             return self.async_abort(reason="no_charts")
-        if user_input is None and len(names) > 1:
-            options = [SelectOptionDict(value=k, label=v) for k, v in names.items()]
-            selector = SelectSelector(SelectSelectorConfig(options=options))
+        if user_input is None and len(ids) > 1:
+            selector = SelectSelector(SelectSelectorConfig(options=ids))
             return self.async_show_form(
                 step_id="init",
                 data_schema=probatio.Schema({probatio.Required("chart"): selector}),
             )
-        self._chart_id = user_input["chart"] if user_input else next(iter(names))
+        self._chart_id = user_input["chart"] if user_input else ids[0]
         return await self.async_step_edit()
 
     async def async_step_edit(

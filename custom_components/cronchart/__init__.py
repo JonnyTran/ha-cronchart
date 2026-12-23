@@ -18,7 +18,6 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
-from homeassistant.util import slugify
 
 from . import chart, coordinator, document, fetch
 from .const import DATA_CHARTS, DATA_DB, DOMAIN, SHOWN_CHARS
@@ -77,7 +76,7 @@ async def _preview(hass: HomeAssistant, msg: dict, scrub) -> dict[str, Any]:
             ],
         }
     values = {k: _short(v, scrub) for k, v in got.variables.items()}
-    chart_id = slugify(doc["name"])
+    chart_id = doc["chart"]
     try:
         card = chart.build_card(
             chart_id, doc, f"sensor.cronchart_{chart_id}", list(shown), values

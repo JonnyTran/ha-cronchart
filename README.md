@@ -12,18 +12,17 @@ Built and tested for Home Assistant 2026.12.
 4. **Settings > Devices & services > Add integration > Cronchart**. Enter a name, the base URL and the credentials. One entry per API.
 5. Reload the browser page, so that the card is loaded.
 
-A connection named `USGS` is referred to as `connection: usgs`.
+Give the connection the same name as its chart, e.g. `earthquakes`: then that is the only name you need. When several charts share one connection, add `connection: <its name>` to each; a connection named `My API` is `connection: my_api`.
 
 ## Charts
 
 ### GET: earthquakes
 
-Connection `usgs`, URL `https://earthquake.usgs.gov`, no credentials.
+Connection `earthquakes`, URL `https://earthquake.usgs.gov`, no credentials.
 
 <!-- example:get -->
 ```yaml
-name: Earthquakes                  # chart id: earthquakes
-connection: usgs
+chart: earthquakes                 # also the connection and the dashboard card
 resource: /fdsnws/event/1/query
 params: {format: geojson, minmagnitude: 5.5, starttime: "{{ cursor }}"}
 cron: "*/15 * * * *"
@@ -46,8 +45,8 @@ Connection `hyperliquid`, URL `https://api.hyperliquid.xyz`, no credentials.
 
 <!-- example:post -->
 ```yaml
-name: BTC daily
-connection: hyperliquid
+chart: btc_daily
+connection: hyperliquid            # shared by several charts
 resource: /info
 method: POST
 payload:                           # a mapping is sent as a JSON body
@@ -149,6 +148,7 @@ Requests
 
 Secrets
 
+- Enter an API key in the connection form (headers, query parameters or basic auth), not in the chart YAML. It is added to every request. `!secret` and templates are not supported.
 - Do not put secrets in the base URL path; use headers, query parameters or basic auth.
 - Secrets under 4 characters are not removed from output.
 - Home Assistant stores credentials in plaintext, and they are visible while typed into the form.
@@ -162,6 +162,7 @@ Charts
 - Shortening `graph_span` deletes older rows at the next fetch. `keep` prevents it.
 - `range_selector`, `compare`, `energy_date_selection` and `sync` have no fixed range, so they need `keep`.
 - Renamed series stay until they age out. Delete and recreate the chart to clear them.
+- A chart cannot be renamed: delete it and create it again.
 - After renaming a chart's sensor entity, reload open dashboards.
 
 ## Uninstall

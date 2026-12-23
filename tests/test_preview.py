@@ -49,7 +49,7 @@ def preview(hass, hass_ws_client):
     async def call(text=None, *, token=None, **changes):
         if text is None:
             doc = {
-                "name": "API usage",
+                "chart": "api_usage",
                 "connection": "my_api",
                 "resource": "/usage",
                 "cron": "*/15 * * * *",
@@ -152,7 +152,7 @@ async def test_yaml_tags_refused(hass, api, preview, tag):
         ({"method": "DELETE"}, "method"),
         ({"payload": "x"}, "POST"),
         ({"headers": {"host": "evil"}}, "Host"),
-        ({"name": "!!!"}, "name"),
+        ({"chart": "My Chart"}, "chart"),
         ({"cursor": {"select": "$", "format": "raw"}}, "initial_value"),
         ({"connection": "nope"}, "unknown connection"),
         ({"card": {"series": "x"}}, "invalid card"),
