@@ -37,6 +37,7 @@ from homeassistant.util import slugify
 from yarl import URL
 
 from .const import DATA_CHARTS, DOMAIN
+from .document import _stored
 
 HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 
@@ -194,12 +195,32 @@ class CronchartConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
+STARTER = """chart: new_chart
+connection: {connection}
+path: /items
+cron: "0 * * * *"
+select: $.data[*]
+map:
+  x: date
+  y: value
+card:
+  graph_span: 7d
+"""
+
+
 class ChartOptionsFlow(OptionsFlow):
-    """Edit the YAML of one of the connection's charts."""
+    """Create a chart on the connection, or edit the YAML of one of its charts."""
 
     _chart_id: str
 
     async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        if not self.hass.data[DATA_CHARTS].ids(self.config_entry.unique_id):
+            return await self.async_step_create()
+        return self.async_show_menu(step_id="init", menu_options=["create", "pick"])
+
+    async def async_step_pick(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         ids = self.hass.data[DATA_CHARTS].ids(self.config_entry.unique_id)
@@ -208,7 +229,7 @@ class ChartOptionsFlow(OptionsFlow):
         if user_input is None and len(ids) > 1:
             selector = SelectSelector(SelectSelectorConfig(options=ids))
             return self.async_show_form(
-                step_id="init",
+                step_id="pick",
                 data_schema=probatio.Schema({probatio.Required("chart"): selector}),
             )
         self._chart_id = user_input["chart"] if user_input else ids[0]
@@ -237,4 +258,32 @@ class ChartOptionsFlow(OptionsFlow):
             ),
             errors=errors,
             description_placeholders={"chart": self._chart_id, "error": error},
+        )
+
+    async def async_step_create(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        connection = self.config_entry.unique_id
+        errors: dict[str, str] = {}
+        error = ""
+        if user_input is not None:
+            try:
+                doc = _stored(user_input)
+                # otherwise the chart would land on another connection, or none
+                if doc and doc["connection"] != connection:
+                    raise ValueError(f"'connection' must be {connection!r}")
+                await self.hass.data[DATA_CHARTS].async_create_item(user_input)
+            except (HomeAssistantError, ValueError) as err:
+                errors["base"] = "invalid_chart"
+                error = str(err)
+            else:
+                return self.async_create_entry(data=dict(self.config_entry.options))
+        return self.async_show_form(
+            step_id="create",
+            data_schema=self.add_suggested_values_to_schema(
+                YAML_SCHEMA,
+                user_input or {"yaml": STARTER.format(connection=connection)},
+            ),
+            errors=errors,
+            description_placeholders={"error": error},
         )
