@@ -165,6 +165,15 @@ class ChartCollection(collection.DictStorageCollection):
         # added after loading, so that loading reloads nothing
         self.async_add_listener(self._changed)
 
+    def names(self, connection: str) -> dict[str, str]:
+        """Chart ids and names of one connection."""
+        docs = {chart_id: _stored(item) for chart_id, item in self.data.items()}
+        return {
+            chart_id: doc["name"]
+            for chart_id, doc in docs.items()
+            if doc and doc["connection"] == connection
+        }
+
     async def _validate(self, text: str, item: dict | None) -> dict:
         entries = self.hass.config_entries
         scrub = fetch.scrubber(entries.async_entries(DOMAIN))

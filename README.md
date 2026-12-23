@@ -75,6 +75,10 @@ type: custom:cronchart-card
 chart: earthquakes
 ```
 
+## Editing in Home Assistant
+
+**Settings > Devices & services > Cronchart**, then **Configure** on the connection: pick a chart (when it has more than one) and edit its YAML. Creating and deleting charts goes through ha_mcp.
+
 ## Editing through ha_mcp
 
 Admin only. `entry_id` is any cronchart connection.

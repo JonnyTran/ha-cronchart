@@ -7,7 +7,12 @@ from collections.abc import Mapping
 from typing import Any
 
 import probatio
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.const import (
     CONF_HEADERS,
     CONF_NAME,
@@ -16,8 +21,13 @@ from homeassistant.const import (
     CONF_URL,
     CONF_USERNAME,
 )
+from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     ObjectSelector,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -25,7 +35,7 @@ from homeassistant.helpers.selector import (
 from homeassistant.util import slugify
 from yarl import URL
 
-from .const import DOMAIN
+from .const import DATA_CHARTS, DOMAIN
 
 HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 
@@ -37,6 +47,9 @@ SECRETS_SCHEMA = {
         TextSelectorConfig(type=TextSelectorType.PASSWORD)
     ),
 }
+YAML_SCHEMA = probatio.Schema(
+    {probatio.Required("yaml"): TextSelector(TextSelectorConfig(multiline=True))}
+)
 USER_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_NAME): TextSelector(),
@@ -112,6 +125,11 @@ class CronchartConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return ChartOptionsFlow()
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -160,4 +178,51 @@ class CronchartConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="reauth_confirm",
             data_schema=probatio.Schema(SECRETS_SCHEMA),
             errors=errors,
+        )
+
+
+class ChartOptionsFlow(OptionsFlow):
+    """Edit the YAML of one of the connection's charts."""
+
+    _chart_id: str
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        names = self.hass.data[DATA_CHARTS].names(self.config_entry.unique_id)
+        if not names:
+            return self.async_abort(reason="no_charts")
+        if user_input is None and len(names) > 1:
+            options = [SelectOptionDict(value=k, label=v) for k, v in names.items()]
+            selector = SelectSelector(SelectSelectorConfig(options=options))
+            return self.async_show_form(
+                step_id="init",
+                data_schema=probatio.Schema({probatio.Required("chart"): selector}),
+            )
+        self._chart_id = user_input["chart"] if user_input else next(iter(names))
+        return await self.async_step_edit()
+
+    async def async_step_edit(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        charts = self.hass.data[DATA_CHARTS]
+        errors: dict[str, str] = {}
+        error = ""
+        if user_input is not None:
+            try:
+                await charts.async_update_item(self._chart_id, user_input)
+            except (HomeAssistantError, ValueError) as err:
+                errors["base"] = "invalid_chart"
+                error = str(err)
+            else:
+                return self.async_create_entry(data=dict(self.config_entry.options))
+        elif self._chart_id not in charts.data:
+            return self.async_abort(reason="no_charts")
+        return self.async_show_form(
+            step_id="edit",
+            data_schema=self.add_suggested_values_to_schema(
+                YAML_SCHEMA, user_input or {"yaml": charts.data[self._chart_id]["yaml"]}
+            ),
+            errors=errors,
+            description_placeholders={"chart": self._chart_id, "error": error},
         )

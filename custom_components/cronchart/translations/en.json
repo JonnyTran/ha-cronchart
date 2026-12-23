@@ -46,5 +46,30 @@
     "abort": {
       "already_configured": "A connection with this name already exists."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Edit a chart",
+        "data": {
+          "chart": "Chart"
+        }
+      },
+      "edit": {
+        "title": "Edit chart {chart}",
+        "data": {
+          "yaml": "YAML"
+        },
+        "data_description": {
+          "yaml": "Checked before it is saved. Open dashboards follow the change without a page reload."
+        }
+      }
+    },
+    "error": {
+      "invalid_chart": "Not saved: {error}"
+    },
+    "abort": {
+      "no_charts": "This connection has no charts to edit. Create one with cronchart/charts/create, see the README."
+    }
   }
 }
