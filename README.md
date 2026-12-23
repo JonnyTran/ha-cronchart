@@ -182,7 +182,7 @@ Earthquakes are real data from USGS, the rest is made up. Paths such as `/prices
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/spending-440-dark.png">
-  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/spending-440-light.png" alt="Bars of spending per category with marks for normal and budget" width="100%">
+  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/spending-440-light.png" alt="Bars of spending per category with marks for normal and budget" width="380">
 </picture>
 
 <details>
@@ -299,7 +299,7 @@ card:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/difference-440-dark.png">
-  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/difference-440-light.png" alt="Bars left and right of zero: spending above and below normal per category" width="100%">
+  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/difference-440-light.png" alt="Bars left and right of zero: spending above and below normal per category" width="380">
 </picture>
 
 <details>
@@ -387,7 +387,7 @@ card:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/earthquakes-440-dark.png">
-  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/earthquakes-440-light.png" alt="Scatter chart of earthquakes by day and magnitude, the strongest one labelled" width="100%">
+  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/earthquakes-440-light.png" alt="Scatter chart of earthquakes by day and magnitude, the strongest one labelled" width="380">
 </picture>
 
 <details>
@@ -458,7 +458,7 @@ card:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/prices-440-dark.png">
-  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/prices-440-light.png" alt="Columns of the power price per hour, cheapest hours green, the peak orange" width="100%">
+  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/prices-440-light.png" alt="Columns of the power price per hour, cheapest hours green, the peak orange" width="380">
 </picture>
 
 <details>
