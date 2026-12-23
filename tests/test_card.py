@@ -1,13 +1,12 @@
 import json
-from pathlib import Path
 
 import pytest
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
-from custom_components.cronchart import db, fetch
-from custom_components.cronchart.const import DATA_CHARTS, DATA_DB, DOMAIN
+from custom_components.cronchart import fetch
+from custom_components.cronchart.const import DATA_CHARTS, DOMAIN
 
 from test_schedule import ENTITY, SECRET, _ago, _edit, _settle, _start, usage  # noqa: F401
 
