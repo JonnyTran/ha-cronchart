@@ -50,9 +50,25 @@
   "options": {
     "step": {
       "init": {
+        "title": "Charts",
+        "menu_options": {
+          "create": "New chart",
+          "pick": "Edit a chart"
+        }
+      },
+      "pick": {
         "title": "Edit a chart",
         "data": {
           "chart": "Chart"
+        }
+      },
+      "create": {
+        "title": "New chart",
+        "data": {
+          "yaml": "YAML"
+        },
+        "data_description": {
+          "yaml": "Replace the example with your chart. Keep `connection:` as it is so the chart uses this connection. Checked before it is saved; the chart fetches and its sensor appears right after."
         }
       },
       "edit": {
@@ -69,7 +85,7 @@
       "invalid_chart": "Not saved: {error}"
     },
     "abort": {
-      "no_charts": "This connection has no charts to edit. Create one with cronchart/charts/create, see the README."
+      "no_charts": "The chart was deleted meanwhile."
     }
   }
 }

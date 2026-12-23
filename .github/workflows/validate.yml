@@ -1,8 +1,16 @@
 name: Validate
 
 on:
-  push:
   pull_request:
+  push:
+    branches: [main]
+    paths:
+      - custom_components/**
+      - tests/**
+      - tools/**
+      - pyproject.toml
+      - hacs.json
+      - .github/workflows/validate.yml
   workflow_dispatch:
 
 permissions: {}
@@ -32,5 +40,21 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-      - run: pip install -r requirements_test.txt
+      - run: pip install --group dev
       - run: pytest
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [hassfest, hacs, pytest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(jq -r .version custom_components/cronchart/manifest.json)"
+          gh release view "$tag" || gh release create "$tag" --target "$GITHUB_SHA" --generate-notes

@@ -30,6 +30,11 @@ DATA = {
 }
 
 
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_examples_are_valid(name):
+    render.document.check(render.document.parse(EXAMPLES[name]), "http://render.invalid")
+
+
 async def test_snapshot_example():
     built = await render.build(EXAMPLES["snapshot"], DATA)
     assert built["card"]["variables"]["records"] == [
