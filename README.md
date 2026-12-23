@@ -81,8 +81,6 @@ jq: |
   (.budget.items | map({(.id | tostring): .amount}) | add // {}) as $budget
   | .spending.items | map({name, spent, normal, budget: $budget[.id | tostring]})
 card:
-  variables:
-    max: "[[[ return 1.02 * Math.max(1, ...variables.records.flatMap(r => [r.spent, r.normal, r.budget])) ]]]"
   header: {show: true, title: "[[[ return 'Spent $' + variables.records.reduce((sum, r) => sum + r.spent, 0) + ' this month' ]]]"}
   modern_tooltip: {enabled: false}
   series:
@@ -90,12 +88,10 @@ card:
       type: column
       show: {in_header: false}
       data_generator: |                # rows is variables.records
-        // apexcharts-card gives this axis its time range, so amounts are scaled into it
-        const at = v => +start + (end - start) * v / variables.max;
-        const mark = (name, v, style) => v ? [{name, value: at(v), ...style}] : [];
-        return rows.map((r, i) => ({
-          x: i + 1,
-          y: at(r.spent),
+        const mark = (name, value, style) => value ? [{name, value, ...style}] : [];
+        return rows.map(r => ({
+          x: `${r.name}  $${r.spent}`,
+          y: r.spent,
           fillColor: 'var(--primary-color)',
           goals: [
             ...mark('normal', r.normal, {strokeColor: 'var(--primary-text-color)', strokeWidth: 6, strokeHeight: 0, strokeLineCap: 'round'}),
@@ -110,14 +106,8 @@ card:
     legend: {show: false}
     dataLabels: {enabled: false}
     xaxis: {type: category, labels: {show: false}, axisBorder: {show: false}, axisTicks: {show: false}}
-    yaxis:
-      labels:
-        minWidth: 200
-        maxWidth: 240
-        formatter: "[[[ return v => { const r = variables.records[v - 1]; return r ? `${r.name}  $${r.spent}` : ''; } ]]]"
-    tooltip:
-      x: {show: false}
-      y: {formatter: "[[[ return (v, {w}) => { const {min, max} = w.config.xaxis; return '$' + Math.round((v - min) / (max - min) * variables.max); } ]]]"}
+    yaxis: {labels: {minWidth: 200, maxWidth: 240}}
+    tooltip: {x: {show: false}, y: {formatter: "[[[ return v => '$' + v ]]]"}}
   responsive:
     - breakpoint: 480                  # while the card is narrower than 480 pixels
       options:
@@ -180,27 +170,26 @@ card:
       formatter: "[[[ return (v, o) => o.w.config.series[o.seriesIndex].data[o.dataPointIndex]?.[2]?.label ?? v ]]]"
 ```
 
-Text categories on the x axis (`variables: {labels: "$.data[*].category"}`, `x` still has to be a date):
+Text categories, in a chart without `map` (records like `{day: Mon, amount: 3}`):
 
 ```yaml
 card:
   series:
-    - name: cat
+    - name: amount
       type: column
-      data_generator: |
-        const w = (end - start) / rows.length;
-        return rows.map(([, v], i) => [+start + (i + 0.5) * w, v]);
+      data_generator: "return rows.map(r => ({x: r.day, y: r.amount}));"
   apex_config:
-    xaxis:
-      type: numeric
-      tickAmount: 6     # 2 x number of labels
-      labels:
-        formatter: |
-          [[[ return (v, ts, o) => {
-            const { minX, maxX } = o?.w?.globals ?? {};
-            return variables.labels[Math.floor((v - minX) / (maxX - minX) * variables.labels.length)] ?? '';
-          } ]]]
+    xaxis: {type: category}
 ```
+
+Add to `apex_config` for other shapes:
+
+| Shape | Options |
+|---|---|
+| Horizontal bars | `chart: {type: bar}`, `plotOptions: {bar: {horizontal: true}}` |
+| Heatmap, one series per row | `chart: {type: heatmap}`, `fill: {type: solid, opacity: 1}` |
+| Treemap | `chart: {type: treemap}`; for names in the boxes `show: {datalabels: true}` on the series |
+| Radar | `chart: {type: radar}` |
 
 ## Limits
 
@@ -222,8 +211,8 @@ Secrets
 
 Charts
 
-- Line, area, column, scatter, candlestick, range area, pie, donut, radial bar. Not timeline, heatmap, treemap or radar.
-- apexcharts-card always gives the x axis its time range, so text categories need the recipes above.
+- With dates: line, area, column, scatter, candlestick, range area, pie, donut, radial bar. Without `map`, with `xaxis: {type: category}`: columns, bars, heatmap, treemap, radar. Not timeline or Sankey.
+- A category chart uses `chart.events.beforeMount` itself.
 - Pie, donut and radial bar show the last point of each series.
 - `transform` is ignored by apexcharts for this data and is rejected; use `data_generator` with `rows`.
 - Shortening `graph_span` deletes older rows at the next fetch. `keep` prevents it.

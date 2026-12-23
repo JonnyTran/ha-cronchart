@@ -142,6 +142,16 @@ def test_code_in_a_response_does_not_run():
     assert card["variables"] == {"title": " [[\u200b[ alert(1) ]]]", "n": 1, "records": [{"a": "[[\u200b[ x ]]]"}], "mine": "[[[ return 1 ]]]"}
 
 
+def test_category_axis_is_for_snapshots():
+    chart = {"card": {"apex_config": {"xaxis": {"type": "category"}, "chart": {"type": "bar", "events": {"click": "c"}}}}}
+    card = build_card("u", chart, "e", [], {})
+    look = card["apex_config"]["chart"]
+    assert look["type"] == "bar" and set(look["events"]) == {"click", "beforeMount"}
+    assert "category: x" in card["series"][0]["data_generator"]
+    assert "events" not in str(build_card("u", {"map": {}, "card": {"apex_config": {"xaxis": {"type": "category"}}}}, "e", ["a"], {}))
+    assert set(chart["card"]["apex_config"]["chart"]["events"]) == {"click"}
+
+
 def test_snapshot_before_its_first_fetch():
     assert build_card("u", {"card": {}}, "e", [], {})["variables"] == {"records": []}
     assert build_card("u", {"map": {}, "card": {}}, "e", [], {})["variables"] == {}

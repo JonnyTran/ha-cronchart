@@ -54,6 +54,9 @@ split_by = key that names the series; label = key with a text per point.
 series, one is made per stored series. A series is matched to the data by id, \
 else name. A series with entity shows that Home Assistant entity instead. transform is rejected: use data_generator, where \
 rows is [[ts, value], ...]. For scatter set all_series_config: {{extend_to: false}}. \
+For text categories use no map, apex_config: {{xaxis: {{type: category}}}} and \
+data_generator points {{x: text, y: number, fillColor, goals}}; chart: {{type: bar}} \
+(with plotOptions.bar.horizontal), heatmap, treemap and radar work that way. \
 responsive: [{{breakpoint: 480, options: {{...}}}}] merges options (any card key but \
 series and variables) while the card is narrower than breakpoint pixels.
 - keep: how long rows are stored, e.g. 90d; default from the card's range. \

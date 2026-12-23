@@ -104,6 +104,25 @@ def _inert(value):
         return [_inert(v) for v in value]
     return value.replace("[[[", "[[\u200b[") if isinstance(value, str) else value
 
+# apexcharts-card reads every x as a date and gives the axis its time range, so in a
+# category chart the text travels beside x and is put back when the points are drawn
+CATEGORY_POINTS = """return (await (async () => { %s
+})()).map((p, i) => {
+  const { x, ...point } = Array.isArray(p) ? { x: p[0], y: p[1] } : p;
+  return { ...point, x: i + 1, category: x };
+});"""
+CATEGORY_AXIS = """[[[ return (chart) => {
+  const update = chart.updateOptions.bind(chart);
+  // a series type, which the card always sets, would draw these as lines
+  const whole = ["heatmap", "treemap", "radar"].includes(chart.w.config.chart.type);
+  const drawn = ({ type, ...s }) => ({
+    ...s, ...(!whole && type && { type }), data: s.data.map(({ category, ...p }) => ({ ...p, x: category })),
+  });
+  if (whole) chart.w.config.series.forEach((s) => delete s.type);
+  chart.updateOptions = ({ xaxis, series, ...options }, ...rest) =>
+    update({ ...options, ...(series && { series: series.map(drawn) }) }, ...rest);
+} ]]]"""
+
 def build_card(chart_id, chart, entity, names, variables):
     card = {"type": "custom:apexcharts-card", **chart["card"]}
     snapshot = "map" not in chart
@@ -111,6 +130,12 @@ def build_card(chart_id, chart, entity, names, variables):
     empty = {"records": []} if snapshot else {}
     card["variables"] = {**empty, **_inert(variables), **card.get("variables", {})}
     every = card.get("all_series_config", {})
+    apex = card.get("apex_config", {})
+    category = snapshot and apex.get("xaxis", {}).get("type") == "category"
+    if category:
+        look = apex.get("chart", {})
+        events = {**look.get("events", {}), "beforeMount": CATEGORY_AXIS}
+        card["apex_config"] = {**apex, "chart": {**look, "events": events}}
     series = []
     for s in card.get("series") or [{"name": n} for n in ([chart_id] if snapshot else names)]:
         merged = {**every, **s}
@@ -119,8 +144,10 @@ def build_card(chart_id, chart, entity, names, variables):
                 raise ValueError("'transform' is ignored for cronchart data: use data_generator with 'rows'")
             msg = json.dumps({"type": "cronchart/rows", "chart": chart_id, "series": s.get("id", s.get("name"))})
             rows = "variables.records" if snapshot else f"await hass.callWS({{...{msg}, start: +start, end: +end}})"
-            s = {**s, "entity": entity, "data_generator":
-                 f"const rows = {rows}; {merged.get('data_generator', 'return rows;')}"}
+            code = f"const rows = {rows}; {merged.get('data_generator', 'return rows;')}"
+            # extend_to would add a point at the current time
+            s = {**s, "entity": entity, "data_generator": CATEGORY_POINTS % code if category else code,
+                 **({"extend_to": False} if category else {})}
         series.append(s)
     card["series"] = series
     for r in card.get("responsive", []):
