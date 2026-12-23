@@ -11,57 +11,184 @@
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/spending-800-dark.png">
-  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/spending-800-light.png" alt="Bar chart of spending per category, titled: $345 above normal, led by Food &amp; Drink" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/usage-800-dark.png">
+  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/usage-800-light.png" alt="Heatmap of power use, weekdays by hour, titled: Most power is used on Tue at 2:00" width="100%">
 </picture>
 
-You describe a chart in one YAML document, or ask an AI assistant to write it through [ha_mcp](https://github.com/homeassistant-ai/ha-mcp). Cronchart then:
+| Why Cronchart | |
+|---|---|
+| **Little work** | Describe the chart to your AI assistant. It previews real data through [ha_mcp](https://github.com/homeassistant-ai/ha-mcp), then saves the chart. |
+| **Stays current** | Refreshes on your schedule and catches up after a restart. Open dashboards follow. |
+| **Lightweight** | Can ask the API only for what is new. Stores only what the chart draws. |
+| **Flexible** | Join several APIs in one chart and reshape the data with `jq`. |
 
-1. **Fetches** the API on a cron schedule. API keys stay in Home Assistant, not in the chart.
-2. **Keeps** only the values the chart needs, as history or as the newest snapshot.
-3. **Draws** them with [apexcharts-card](https://github.com/RomRider/apexcharts-card). Open dashboards update by themselves.
+[Get started](#get-started) · [Gallery](#gallery) · [Secrets and privacy](#secrets-and-privacy) · [Reference](#reference)
 
-The dashboard card only names the chart:
+## Get started
+
+### 1. Install
+
+[![Open Cronchart in the Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=JonnyTran&repository=ha-cronchart&category=integration)
+
+Built and tested for Home Assistant 2026.12.
+
+1. Use the button, or **Settings > Marketplace > Add from link**: `https://github.com/JonnyTran/ha-cronchart`, type **Integration** (needs a GitHub connection). With HACS: **Custom repositories**, category **Integration**.
+2. Install **Cronchart** and **apexcharts-card** (a Dashboard item).
+3. Restart Home Assistant, then reload the browser page.
+
+### 2. Connect your API
+
+**Settings > Devices & services > Add integration > Cronchart**: enter a name, the base URL and the credentials. One connection per API.
+
+To try it without an API key, use the name `earthquakes` and the URL `https://earthquake.usgs.gov`.
+
+### 3. Create a chart
+
+**Ask your assistant**, with ha_mcp connected. It gets the chart format from Home Assistant. Example prompt:
+
+```text
+Using ha_mcp and my Cronchart connection "earthquakes", chart earthquakes above 5.5 of the
+last 14 days. Preview it first and show me the records, then create the chart and add the
+card to my dashboard.
+```
+
+| Then say | What happens |
+|---|---|
+| *"Only label the strongest one"* | Updates the YAML; open dashboards follow |
+| *"Make it fit my phone"* | Adds a layout for narrow cards |
+| *"Why is my chart empty?"* | Runs the preview and reads the error or the records |
+
+**Or write YAML:** on the connection, **Configure > New chart**. **Edit a chart** is in the same place.
+
+<!-- example:get -->
+```yaml
+chart: earthquakes                 # also the connection and the dashboard card
+path: /fdsnws/event/1/query
+params: {format: geojson, minmagnitude: 5.5, starttime: "{{ cursor }}"}
+cron: "*/15 * * * *"
+cursor:
+  select: $.features[*].properties.time   # newest value is saved
+  format: iso                             # how {{ cursor }} is sent
+  lag: 1h
+select: $.features[*].properties          # the list of records
+map: {x: time, y: mag, split_by: magType, label: place}
+variables:
+  title: $.metadata.title
+card:
+  graph_span: 14d
+  header: {show: true, title: "[[[ return variables.title ]]]"}
+```
+
+A chart uses the connection with its own name. For any other, add `connection: <its name>`; a connection named `My API` is `connection: my_api`.
+
+<details>
+<summary>Example: POST request, daily candles</summary>
+
+Connection `hyperliquid`, URL `https://api.hyperliquid.xyz`, no credentials.
+
+<!-- example:post -->
+```yaml
+chart: btc_daily
+connection: hyperliquid            # shared by several charts
+path: /info
+method: POST
+payload:                           # a mapping is sent as a JSON body
+  type: candleSnapshot
+  req: {coin: BTC, interval: 1d, startTime: "{{ cursor }}", endTime: "{{ now }}"}
+cron: "5 * * * *"
+cursor: {select: "$[*].t", format: ms, align: day}
+select: $[*]
+jq: map(.o |= tonumber | .h |= tonumber | .l |= tonumber | .c |= tonumber)
+map:
+  x: t
+  y: {price: [o, h, l, c]}
+card:
+  graph_span: 30d
+  series:
+    - {name: price, type: candlestick}
+```
+
+</details>
+
+<details>
+<summary>Example: several requests in one chart, spending against budget</summary>
+
+Without `map` a chart keeps no history: it shows the newest records, which need no dates. `requests` sends several requests. A `path` below the connection's URL gets its credentials. A whole URL, e.g. `path: https://api.example.com/rates`, gets none, so charts can join in any API that needs no key. `jq` then gets one object, `{spending: <response>, budget: <response>}`, and joins them into one record per row. If a request fails, the last good data stays.
+
+<!-- example:snapshot -->
+```yaml
+chart: spending
+connection: my_budget
+requests:
+  spending: {path: /spending}      # {"items": [{"id": 1, "name": "Food", "spent": 410, "normal": 500}]}
+  budget: {path: /budget, params: {per_page: 100}}   # {"items": [{"id": 1, "amount": 600}]}
+cron: "15 */3 * * *"
+jq: |
+  (.budget.items | map({(.id | tostring): .amount}) | add // {}) as $budget
+  | .spending.items | map({name, spent, normal, budget: $budget[.id | tostring]})
+card:
+  header: {show: true, title: "[[[ return 'Spent $' + variables.records.reduce((sum, r) => sum + r.spent, 0) + ' this month' ]]]"}
+  modern_tooltip: {enabled: false}
+  series:
+    - name: spent
+      type: column
+      show: {in_header: false}
+      data_generator: |                # rows is variables.records
+        const mark = (name, value, style) => value ? [{name, value, ...style}] : [];
+        return rows.map(r => ({
+          x: `${r.name}  $${r.spent}`,
+          y: r.spent,
+          fillColor: 'var(--primary-color)',
+          goals: [
+            ...mark('normal', r.normal, {strokeColor: 'var(--primary-text-color)', strokeWidth: 6, strokeHeight: 0, strokeLineCap: 'round'}),
+            ...mark('budget', r.budget, {strokeColor: '#ff9800', strokeWidth: 2, strokeHeight: 8}),
+          ],
+        }));
+  apex_config:
+    chart: {type: bar, height: "[[[ return variables.records.length * 22 + 75 ]]]"}
+    subtitle: {text: "Dot: normal by today. Orange line: budget.", style: {color: var(--secondary-text-color)}}
+    plotOptions: {bar: {horizontal: true, barHeight: 55%}}
+    grid: {show: false}
+    legend: {show: false}
+    dataLabels: {enabled: false}
+    xaxis: {type: category, labels: {show: false}, axisBorder: {show: false}, axisTicks: {show: false}}
+    yaxis: {labels: {minWidth: 200, maxWidth: 240}}
+    tooltip: {x: {formatter: "[[[ return v => v ]]]"}, y: {formatter: "[[[ return v => '$' + v ]]]"}}
+  responsive:
+    - breakpoint: 480                  # while the card is narrower than 480 pixels
+      options:
+        apex_config:
+          yaxis: {labels: {minWidth: 120, maxWidth: 150, style: {fontSize: 11px}}}
+```
+
+</details>
+
+### 4. Add the card
 
 ```yaml
 type: custom:cronchart-card
 chart: earthquakes
 ```
 
-[Get started](#get-started) · [Gallery](#gallery) · [Use with ha_mcp](#use-with-ha_mcp) · [Write a chart](#write-a-chart) · [Reference](#reference)
-
-## Get started
-
-Built and tested for Home Assistant 2026.12.
-
-[![Open Cronchart in the Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=JonnyTran&repository=ha-cronchart&category=integration)
-
-1. Use the button, or add the repository by hand: **Settings > Marketplace > Add from link**, `https://github.com/JonnyTran/ha-cronchart`, type **Integration** (the Marketplace asks for a GitHub connection). With HACS: **Custom repositories**, category **Integration**.
-2. Install **Cronchart** and **apexcharts-card** (a Dashboard item).
-3. Restart Home Assistant.
-4. **Settings > Devices & services > Add integration > Cronchart**. Enter a name, the base URL and the credentials. One entry per API.
-5. Reload the browser page, so that the card is loaded.
-6. Create a chart [with ha_mcp](#use-with-ha_mcp), then add the card above to a dashboard.
-
-To try it without an API key: name the connection `earthquakes`, URL `https://earthquake.usgs.gov`, no credentials, and use the [first example](#write-a-chart).
-
 ## Gallery
 
-Pictures are made with [`tools/render.py`](#development), so fonts differ slightly from Home Assistant. Earthquakes are real data from USGS, the rest is made up. Paths such as `/prices` stand for your own API.
+Earthquakes are real data from USGS, the rest is made up. Paths such as `/prices` stand for your own API.
 
-### Spending against normal and budget
+<table>
+<tr>
+<td width="50%" valign="top">
 
-The picture at the top. It joins two requests: bars are this month's spending, the dot is normal by today, the line is the budget. On a narrow card it changes its layout:
+**Spending against normal and budget**<br>Two requests joined. Dot: normal by today. Line: budget.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/spending-360-dark.png">
-  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/spending-360-light.png" alt="The spending chart on a phone" width="360">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/spending-440-dark.png">
+  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/spending-440-light.png" alt="Bars of spending per category with marks for normal and budget" width="380">
 </picture>
 
-The responses have the shape of the [Sure](https://github.com/we-promise/sure) finance app's API; for Sure, put `/api/v1` before both paths.
-
 <details>
-<summary>YAML: spending</summary>
+<summary>YAML</summary>
+
+The responses have the shape of the [Sure](https://github.com/we-promise/sure) finance app's API; for Sure, put `/api/v1` before both paths.
 
 <!-- example:gallery_spending -->
 ```yaml
@@ -165,17 +292,18 @@ card:
 
 </details>
 
-### What changed most
+</td>
+<td width="50%" valign="top">
 
-The same data, sorted by the difference from normal.
+**What changed most**<br>The same data, sorted by the difference from normal.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/difference-800-dark.png">
-  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/difference-800-light.png" alt="Bars left and right of zero: spending above and below normal per category" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/difference-440-dark.png">
+  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/difference-440-light.png" alt="Bars left and right of zero: spending above and below normal per category" width="380">
 </picture>
 
 <details>
-<summary>YAML: spending_difference</summary>
+<summary>YAML</summary>
 
 <!-- example:gallery_difference -->
 ```yaml
@@ -250,17 +378,20 @@ card:
 
 </details>
 
-### Earthquakes of the last 14 days
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
 
-History that grows with every fetch. Only the strongest get a label.
+**Earthquakes, last 14 days**<br>History that grows with every fetch.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/earthquakes-800-dark.png">
-  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/earthquakes-800-light.png" alt="Scatter chart of earthquakes by day and magnitude, the strongest one labelled" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/earthquakes-440-dark.png">
+  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/earthquakes-440-light.png" alt="Scatter chart of earthquakes by day and magnitude, the strongest one labelled" width="380">
 </picture>
 
 <details>
-<summary>YAML: earthquakes</summary>
+<summary>YAML</summary>
 
 <!-- example:gallery_earthquakes -->
 ```yaml
@@ -320,17 +451,18 @@ card:
 
 </details>
 
-### Power price today
+</td>
+<td width="50%" valign="top">
 
-The cheapest hours and the peak stand out.
+**Power price today**<br>The cheapest hours and the peak stand out.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/prices-800-dark.png">
-  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/prices-800-light.png" alt="Columns of the power price per hour, cheapest hours green, the peak orange" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/prices-440-dark.png">
+  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/prices-440-light.png" alt="Columns of the power price per hour, cheapest hours green, the peak orange" width="380">
 </picture>
 
 <details>
-<summary>YAML: prices</summary>
+<summary>YAML</summary>
 
 Response: `{"prices": [{"start": "<date and time>", "cents": 21}, ...]}`
 
@@ -373,15 +505,12 @@ card:
 
 </details>
 
-### Power use by weekday and hour
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/usage-800-dark.png">
-  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/usage-800-light.png" alt="Heatmap of power use, weekdays by hour" width="100%">
-</picture>
+</td>
+</tr>
+</table>
 
 <details>
-<summary>YAML: usage</summary>
+<summary>YAML of the heatmap at the top</summary>
 
 Response: `{"usage": [{"day": "Mon", "hour": 0, "kwh": 0.3}, ...]}`
 
@@ -448,158 +577,7 @@ card:
 
 </details>
 
-## Use with ha_mcp
-
-With [ha_mcp](https://github.com/homeassistant-ai/ha-mcp) connected to your assistant (Claude, ChatGPT, ...), describe the chart you want. The assistant gets the chart format from Home Assistant, so it does not need this README.
-
-| You say | What happens |
-|---|---|
-| *"Chart earthquakes above 5.5 from USGS, last 14 days"* | Tests the request with a preview, then creates the chart |
-| *"Put it on my Trends dashboard"* | Adds the `cronchart-card` |
-| *"Only label the strongest one, and make it fit my phone"* | Updates the YAML; open dashboards follow |
-| *"Why is my spending chart empty?"* | Runs the preview and reads the error or the records |
-
-**You** add the connection first (step 4 above) and type the API key into that form. Never paste a key into the chat or the YAML.
-
-Example prompt for a new API:
-
-```text
-Using ha_mcp and my Cronchart connection "my_budget", chart this month's spending per
-category. API docs: <link>. Preview it first and show me the records, then create the
-chart and add the card to my Trends dashboard.
-```
-
-<details>
-<summary>Commands the assistant uses</summary>
-
-Admin only. `entry_id` is any cronchart connection. `ha_get_integration(entry_id, include_ws_commands=True)` returns the chart format and the steps.
-
-```text
-ha_set_integration(entry_id, ws_command="cronchart/preview",       ws_data={"yaml": "..."})   # runs once, saves nothing
-ha_set_integration(entry_id, ws_command="cronchart/charts/create", ws_data={"yaml": "..."})
-ha_set_integration(entry_id, ws_command="cronchart/charts/list")
-ha_set_integration(entry_id, ws_command="cronchart/charts/update", ws_data={"chart_id": "earthquakes", "yaml": "..."})
-ha_set_integration(entry_id, ws_command="cronchart/charts/delete", ws_data={"chart_id": "earthquakes"})
-```
-
-</details>
-
-To edit by hand: **Settings > Devices & services > Cronchart**, then **Configure** on the connection, pick a chart (when it has more than one) and edit its YAML. Creating and deleting charts goes through ha_mcp.
-
-## Write a chart
-
-Connection `earthquakes`, URL `https://earthquake.usgs.gov`, no credentials:
-
-<!-- example:get -->
-```yaml
-chart: earthquakes                 # also the connection and the dashboard card
-path: /fdsnws/event/1/query
-params: {format: geojson, minmagnitude: 5.5, starttime: "{{ cursor }}"}
-cron: "*/15 * * * *"
-cursor:
-  select: $.features[*].properties.time   # newest value is saved
-  format: iso                             # how {{ cursor }} is sent
-  lag: 1h
-select: $.features[*].properties          # the list of records
-map: {x: time, y: mag, split_by: magType, label: place}
-variables:
-  title: $.metadata.title
-card:
-  graph_span: 14d
-  header: {show: true, title: "[[[ return variables.title ]]]"}
-```
-
-Give the connection the same name as its chart: then that is the only name you need. When several charts share one connection, add `connection: <its name>` to each; a connection named `My API` is `connection: my_api`.
-
-<details>
-<summary>POST request: daily candles</summary>
-
-Connection `hyperliquid`, URL `https://api.hyperliquid.xyz`, no credentials.
-
-<!-- example:post -->
-```yaml
-chart: btc_daily
-connection: hyperliquid            # shared by several charts
-path: /info
-method: POST
-payload:                           # a mapping is sent as a JSON body
-  type: candleSnapshot
-  req: {coin: BTC, interval: 1d, startTime: "{{ cursor }}", endTime: "{{ now }}"}
-cron: "5 * * * *"
-cursor: {select: "$[*].t", format: ms, align: day}
-select: $[*]
-jq: map(.o |= tonumber | .h |= tonumber | .l |= tonumber | .c |= tonumber)
-map:
-  x: t
-  y: {price: [o, h, l, c]}
-card:
-  graph_span: 30d
-  series:
-    - {name: price, type: candlestick}
-```
-
-</details>
-
-<details>
-<summary>Snapshot of several requests: spending against budget</summary>
-
-Without `map` a chart keeps no history: it shows the newest records, which need no dates. `requests` sends several requests. A `path` below the connection's URL gets its credentials. A whole URL, e.g. `path: https://api.example.com/rates`, gets none, so charts can join in any API that needs no key. `jq` then gets one object, `{spending: <response>, budget: <response>}`, and joins them into one record per row. If a request fails, the last good data stays.
-
-<!-- example:snapshot -->
-```yaml
-chart: spending
-connection: my_budget
-requests:
-  spending: {path: /spending}      # {"items": [{"id": 1, "name": "Food", "spent": 410, "normal": 500}]}
-  budget: {path: /budget, params: {per_page: 100}}   # {"items": [{"id": 1, "amount": 600}]}
-cron: "15 */3 * * *"
-jq: |
-  (.budget.items | map({(.id | tostring): .amount}) | add // {}) as $budget
-  | .spending.items | map({name, spent, normal, budget: $budget[.id | tostring]})
-card:
-  header: {show: true, title: "[[[ return 'Spent $' + variables.records.reduce((sum, r) => sum + r.spent, 0) + ' this month' ]]]"}
-  modern_tooltip: {enabled: false}
-  series:
-    - name: spent
-      type: column
-      show: {in_header: false}
-      data_generator: |                # rows is variables.records
-        const mark = (name, value, style) => value ? [{name, value, ...style}] : [];
-        return rows.map(r => ({
-          x: `${r.name}  $${r.spent}`,
-          y: r.spent,
-          fillColor: 'var(--primary-color)',
-          goals: [
-            ...mark('normal', r.normal, {strokeColor: 'var(--primary-text-color)', strokeWidth: 6, strokeHeight: 0, strokeLineCap: 'round'}),
-            ...mark('budget', r.budget, {strokeColor: '#ff9800', strokeWidth: 2, strokeHeight: 8}),
-          ],
-        }));
-  apex_config:
-    chart: {type: bar, height: "[[[ return variables.records.length * 22 + 75 ]]]"}
-    subtitle: {text: "Dot: normal by today. Orange line: budget.", style: {color: var(--secondary-text-color)}}
-    plotOptions: {bar: {horizontal: true, barHeight: 55%}}
-    grid: {show: false}
-    legend: {show: false}
-    dataLabels: {enabled: false}
-    xaxis: {type: category, labels: {show: false}, axisBorder: {show: false}, axisTicks: {show: false}}
-    yaxis: {labels: {minWidth: 200, maxWidth: 240}}
-    tooltip: {x: {formatter: "[[[ return v => v ]]]"}, y: {formatter: "[[[ return v => '$' + v ]]]"}}
-  responsive:
-    - breakpoint: 480                  # while the card is narrower than 480 pixels
-      options:
-        apex_config:
-          yaxis: {labels: {minWidth: 120, maxWidth: 150, style: {fontSize: 11px}}}
-```
-
-</details>
-
-## Reference
-
-### Keys
-
-Other keys: `headers` (not for secrets), `timeout` (seconds, 10), `keep` (how long rows are stored, when the card's range does not say), `variables`. `select` and `jq` are optional: `jq` gets the list from `select`, or without `select` the whole response. `{{ cursor }}` and `{{ now }}` work in `params` and `payload` at any depth. `cursor.format` is `iso`, `date`, `s`, `ms` or `raw` (needs `initial_value`). Everything under `card` is apexcharts-card, except `responsive`; without `series`, one is made per stored series. A series without `entity` is matched to stored data by `id`, else `name`.
-
-### Secrets and privacy
+## Secrets and privacy
 
 - Enter an API key in the connection form (headers, query parameters or basic auth), not in the chart YAML. It is added to every request below the connection's URL, never to a `path` that is a whole URL, even on the same host. `!secret` and templates are not supported.
 - Do not put secrets in the base URL path; use headers, query parameters or basic auth.
@@ -607,7 +585,26 @@ Other keys: `headers` (not for secrets), `timeout` (seconds, 10), `keep` (how lo
 - Home Assistant stores credentials in plaintext, and they are visible while typed into the form.
 - Chart YAML holds JavaScript that runs in every viewer's browser, so only admins can write it. Every logged-in user can read every chart.
 
-### More
+## Reference
+
+<details>
+<summary>Chart keys</summary>
+
+| Key | Meaning |
+|---|---|
+| `select` | JSONPath of the records. Optional |
+| `jq` | Reshapes the list from `select`, or the whole response without `select`. Optional |
+| `map` | Turns records into dated points that are kept as history. Without it, only the newest records are kept |
+| `variables` | Values from the response, for use in card templates |
+| `requests` | Several requests in one chart, see the example above |
+| `cursor` | Asks only for data newer than the last fetch. `format`: `iso`, `date`, `s`, `ms` or `raw` (needs `initial_value`) |
+| `{{ cursor }}`, `{{ now }}` | Work in `params` and `payload`, at any depth |
+| `headers` | Extra headers, not for secrets |
+| `timeout` | Seconds, default 10 |
+| `keep` | How long rows are stored, when the card's range does not say |
+| `card` | apexcharts-card options, plus `responsive`. Without `series`, one is made per stored series. A series without `entity` is matched to stored data by `id`, else `name` |
+
+</details>
 
 <details>
 <summary>Design tips</summary>
@@ -683,6 +680,21 @@ Add to `apex_config` for other shapes:
 </details>
 
 <details>
+<summary>ha_mcp commands</summary>
+
+Admin only. `entry_id` is any cronchart connection. `ha_get_integration(entry_id, include_ws_commands=True)` returns the chart format and the steps.
+
+```text
+ha_set_integration(entry_id, ws_command="cronchart/preview",       ws_data={"yaml": "..."})   # runs once, saves nothing
+ha_set_integration(entry_id, ws_command="cronchart/charts/create", ws_data={"yaml": "..."})
+ha_set_integration(entry_id, ws_command="cronchart/charts/list")
+ha_set_integration(entry_id, ws_command="cronchart/charts/update", ws_data={"chart_id": "earthquakes", "yaml": "..."})
+ha_set_integration(entry_id, ws_command="cronchart/charts/delete", ws_data={"chart_id": "earthquakes"})
+```
+
+</details>
+
+<details>
 <summary>Limits</summary>
 
 **Requests**
@@ -717,13 +729,16 @@ When a new version renames a key, stored charts are converted at the next start,
 <details>
 <summary>Uninstall</summary>
 
-1. Delete every chart (`cronchart/charts/delete`), then every connection.
+1. Delete every chart (ask your assistant, or `cronchart/charts/delete`), then every connection.
 2. Remove Cronchart in the Marketplace or HACS and restart.
 3. Delete `/config/cronchart.db` and `/config/.storage/cronchart.charts`.
 
 </details>
 
 ## Development
+
+<details>
+<summary>Test, render a chart, release</summary>
 
 ```sh
 uv venv --python 3.14 && uv pip install --group dev
@@ -739,3 +754,5 @@ See a chart before saving it, at several card widths, without Home Assistant (ne
 `response.json` is the API's response, or `{name: response}` with `requests`; `cronchart/preview` with `"full": true` returns it as `response`. The script exits with 1 on a JavaScript error or an empty chart. `--viewport 1600` tests a narrow card on a wide screen.
 
 To release, raise `version` in `custom_components/cronchart/manifest.json`. After the merge to `main`, and once the checks pass, CI creates the tag and the GitHub release `v<version>`.
+
+</details>
