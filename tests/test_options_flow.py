@@ -45,7 +45,10 @@ async def test_edit_keeps_text_and_rows(hass):
     assert flow["step_id"] == "edit"
     assert _shown(flow) == text
 
-    edited = "# a comment\n" + _yaml(card={"graph_span": "7d"}) + "\n"
+    (selector,) = flow["data_schema"].schema.values()
+    assert selector.serialize() == {"selector": {"template": {"preview": False}}}
+
+    edited = "# not Jinja: {% {{\n" + _yaml(card={"graph_span": "7d"}) + "\n"
     done = await _answer(hass, flow, yaml=edited)
     assert done["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {}

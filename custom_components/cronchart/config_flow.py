@@ -23,11 +23,13 @@ from homeassistant.const import (
 )
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.selector import (
     ObjectSelector,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
+    TemplateSelector,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -47,9 +49,21 @@ SECRETS_SCHEMA = {
         TextSelectorConfig(type=TextSelectorType.PASSWORD)
     ),
 }
-YAML_SCHEMA = probatio.Schema(
-    {probatio.Required("yaml"): TextSelector(TextSelectorConfig(multiline=True))}
-)
+
+
+class YamlSelector(TemplateSelector):
+    """HA's only code editor for text; it highlights YAML."""
+
+    def __call__(self, data: Any) -> str:
+        # not a template: JavaScript in a chart may not parse as Jinja
+        return cv.string(data)
+
+    def serialize(self) -> dict[str, Any]:
+        # preview would add a button that renders the text as a template
+        return {"selector": {self.selector_type: {"preview": False}}}
+
+
+YAML_SCHEMA = probatio.Schema({probatio.Required("yaml"): YamlSelector()})
 USER_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_NAME): TextSelector(),
