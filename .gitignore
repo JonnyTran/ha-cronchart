@@ -221,10 +221,3 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-
-
-# browser rig: downloads and output
-tests/browser/dl/
-tests/browser/prof*/
-tests/browser/*.png
-tests/browser/err.txt

@@ -1,1 +1,0 @@
-../../../custom_components/cronchart/cronchart-card.js

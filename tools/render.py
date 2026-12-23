@@ -59,7 +59,7 @@ const find = (n, sel) => {
 };
 window.report = () => {
   const card = document.querySelector('cronchart-card'), shown = texts(root);
-  return JSON.stringify({drawn: !!(card && find(card, '.apexcharts-svg, svg.cronchart')), height: card?.getBoundingClientRect().height ?? 0, errors: [...new Set([...errors, ...shown])]});
+  return JSON.stringify({drawn: !!(card && find(card, '.apexcharts-svg')), height: card?.getBoundingClientRect().height ?? 0, errors: [...new Set([...errors, ...shown])]});
 };
 </script><script type=module>
 await import('/apexcharts-card.js');

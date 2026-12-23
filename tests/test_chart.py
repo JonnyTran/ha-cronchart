@@ -46,11 +46,6 @@ def test_keep_units(keep, expected):
     assert keep_seconds({"card": {}, "keep": keep}) == expected
 
 
-def test_bad_align():
-    with pytest.raises(ValueError, match="align"):
-        since({"align": "week"}, None, NOW, D)
-
-
 def test_keep_overrides():
     assert keep_seconds({"card": {"range_selector": {}}, "keep": "90d"}) == 90 * D
 

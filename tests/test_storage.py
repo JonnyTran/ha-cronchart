@@ -248,6 +248,7 @@ async def test_admin_only(hass, send, hass_read_only_access_token, command, data
         (_yaml(surprise=1), "surprise"),
         (_yaml(connection="nope"), "unknown connection"),
         (_yaml(path="../x"), "path"),
+        (_yaml(cursor={"select": "$.x", "align": "week"}), "align"),
         (_yaml(keep="7 bananas"), "duration"),
         (_yaml(keep="0d"), "above 0"),
         (_yaml(cursor={"select": "$.a", "lag": "soon"}), "duration"),

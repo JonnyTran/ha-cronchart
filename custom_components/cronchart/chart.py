@@ -67,8 +67,6 @@ def since(cfg, saved, now, keep):
     oldest = now - timedelta(seconds=keep)
     dt = max(cursor_dt(saved, how) - timedelta(seconds=seconds(cfg.get("lag", "0s"))), oldest) if saved is not None else oldest
     if align := cfg.get("align"):
-        if align not in ("hour", "day"):
-            raise ValueError(f"'align' must be hour or day, not {align!r}")
         dt = dt.replace(minute=0, second=0, microsecond=0, **({"hour": 0} if align == "day" else {}))
     return fmt(dt, how)
 
@@ -157,7 +155,7 @@ def build_card(chart_id, chart, entity, names, variables):
             raise ValueError("card.responsive: series, variables and type cannot change with the width; use all_series_config")
     return card
 
-def _jsonpath(path, data):
+def select(path, data):
     try:
         return jsonpath.compile(path).findall(data)
     except jsonpath.JSONPathError as err:
@@ -172,12 +170,9 @@ def _singular(path):
         return False
     return True
 
-def select(path, data):
-    return _jsonpath(path, data)
-
 def variables(paths, data):
     out = {}
     for name, path in paths.items():
-        found = _jsonpath(path, data)
+        found = select(path, data)
         out[name] = (found[0] if found else None) if _singular(path) else found
     return out
