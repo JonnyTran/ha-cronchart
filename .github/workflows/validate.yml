@@ -1,11 +1,17 @@
 name: Validate
 
 on:
-  push:
   pull_request:
+  push:
+    branches: [main]
+    paths:
+      - custom_components/**
+      - tests/**
+      - tools/**
+      - pyproject.toml
+      - hacs.json
+      - .github/workflows/validate.yml
   workflow_dispatch:
-  schedule:
-    - cron: "0 0 * * *"
 
 permissions: {}
 
