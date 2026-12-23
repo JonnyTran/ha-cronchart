@@ -31,7 +31,11 @@ class CronchartCard extends HTMLElement {
   }
 
   connectedCallback() {
-    this._observer ??= new ResizeObserver(([{ contentRect }]) => this._resized(contentRect.width));
+    this._observer ??= new ResizeObserver(([{ contentRect }]) => {
+      this._width = contentRect.width;
+      const now = this._matching(this._config).map((r) => r.breakpoint);
+      if (this._config && String(now) !== String(this._active)) this._show(this._config);
+    });
     this._observer.observe(this);
     if (this._failed) this._retryLater();
     else this._update();
@@ -56,12 +60,6 @@ class CronchartCard extends HTMLElement {
     return (config?.responsive ?? [])
       .filter(({ breakpoint: b }) => this._width && this._width < b + (this._active.includes(b) ? SLACK : 0))
       .sort((a, b) => b.breakpoint - a.breakpoint);
-  }
-
-  _resized(width) {
-    this._width = width;
-    const now = this._matching(this._config).map((r) => r.breakpoint);
-    if (this._config && String(now) !== String(this._active)) this._show(this._config);
   }
 
   _revision() {

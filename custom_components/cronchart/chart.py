@@ -98,12 +98,18 @@ def to_points(records, m, tz):
 
 def _inert(value):
     # apexcharts-card runs a text variable that is [[[ code ]]], and an API's text must not run
+    if isinstance(value, dict):
+        return {k: _inert(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_inert(v) for v in value]
     return value.replace("[[[", "[[\u200b[") if isinstance(value, str) else value
 
 def build_card(chart_id, chart, entity, names, variables):
     card = {"type": "custom:apexcharts-card", **chart["card"]}
-    card["variables"] = {**{k: _inert(v) for k, v in variables.items()}, **card.get("variables", {})}
     snapshot = "map" not in chart
+    # empty until the first fetch, so that templates can already read it
+    empty = {"records": []} if snapshot else {}
+    card["variables"] = {**empty, **_inert(variables), **card.get("variables", {})}
     every = card.get("all_series_config", {})
     series = []
     for s in card.get("series") or [{"name": n} for n in ([chart_id] if snapshot else names)]:

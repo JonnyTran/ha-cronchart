@@ -132,7 +132,7 @@ async def serve(data: dict) -> tuple[web.AppRunner, str]:
 
     async def file(request):
         own = ROOT / "custom_components" / "cronchart" / "cronchart-card.js"
-        return web.FileResponse(own if request.path == "/cronchart-card.js" else apexcharts_card())
+        return web.FileResponse(own if request.path == "/cronchart-card.js" else APEX)
 
     app = web.Application()
     app.router.add_get("/", page)
@@ -238,6 +238,7 @@ async def main() -> int:
     except Exception as err:  # noqa: BLE001 - any bad chart or response ends here
         print(f"error: {err}")
         return 1
+    apexcharts_card()
     runner, base = await serve(data)
     try:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:

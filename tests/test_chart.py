@@ -138,8 +138,13 @@ def test_snapshot_card():
 
 def test_code_in_a_response_does_not_run():
     chart = {"card": {"variables": {"mine": "[[[ return 1 ]]]"}}}
-    card = build_card("u", chart, "e", [], {"title": " [[[ alert(1) ]]]", "n": 1})
-    assert card["variables"] == {"title": " [[\u200b[ alert(1) ]]]", "n": 1, "mine": "[[[ return 1 ]]]"}
+    card = build_card("u", chart, "e", [], {"title": " [[[ alert(1) ]]]", "n": 1, "records": [{"a": "[[[ x ]]]"}]})
+    assert card["variables"] == {"title": " [[\u200b[ alert(1) ]]]", "n": 1, "records": [{"a": "[[\u200b[ x ]]]"}], "mine": "[[[ return 1 ]]]"}
+
+
+def test_snapshot_before_its_first_fetch():
+    assert build_card("u", {"card": {}}, "e", [], {})["variables"] == {"records": []}
+    assert build_card("u", {"map": {}, "card": {}}, "e", [], {})["variables"] == {}
 
 
 @pytest.mark.parametrize(
