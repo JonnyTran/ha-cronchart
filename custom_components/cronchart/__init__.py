@@ -22,6 +22,7 @@ from homeassistant.loader import async_get_integration
 from . import chart, coordinator, document, fetch
 from .const import DATA_CHARTS, DATA_DB, DOMAIN, SHOWN_CHARS
 from .db import Database
+from .guide import GUIDE, SEE_GUIDE
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.SENSOR]
@@ -196,7 +197,7 @@ COMMANDS = (
         _preview,
         {
             probatio.Required("type"): "cronchart/preview",
-            probatio.Required("yaml"): str,
+            probatio.Required("yaml", description=GUIDE): str,
         },
         websocket_api.require_admin,
     ),
@@ -236,8 +237,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         charts,
         f"{DOMAIN}/charts",
         "chart",
-        {probatio.Required("yaml"): str},
-        {probatio.Required("yaml"): str},
+        {probatio.Required("yaml", description=SEE_GUIDE): str},
+        {probatio.Required("yaml", description=SEE_GUIDE): str},
         admin_only=True,
     ).async_setup(hass)
     for command in COMMANDS:

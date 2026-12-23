@@ -1,0 +1,59 @@
+"""How to write a chart, for agents: ha_mcp shows it in the command schemas."""
+
+EXAMPLE = """\
+chart: earthquakes
+resource: /fdsnws/event/1/query
+params: {format: geojson, minmagnitude: 5.5, starttime: "{{ cursor }}"}
+cron: "*/15 * * * *"
+cursor: {select: "$.features[*].properties.time", format: iso, lag: 1h}
+select: $.features[*].properties
+map: {x: time, y: mag, split_by: magType, label: place}
+variables: {title: $.metadata.title}
+card:
+  graph_span: 14d
+  header: {show: true, title: "[[[ return variables.title ]]]"}
+"""
+
+GUIDE = f"""\
+One chart as a YAML document. Steps: cronchart/charts/list to see existing \
+charts; cronchart/preview until records, points and card are right (it sends \
+one real request and saves nothing); then cronchart/charts/create, or \
+cronchart/charts/update with chart_id and the whole document. Comments are kept. \
+Dashboard card: {{type: custom:cronchart-card, chart: <chart>}}. Open \
+dashboards follow edits by themselves.
+
+Example:
+{EXAMPLE}
+Keys:
+- chart: id, lower case with underscores. Cannot change later.
+- connection: unique_id of a cronchart config entry; default: same as chart. The \
+entry holds the base URL and the credentials and adds them to every request. \
+Never put secrets in the YAML; !secret and Jinja templates do not work.
+- resource: path below the base URL, without a query.
+- method: GET (default) or POST. params: query. payload: POST only, a mapping \
+(sent as JSON) or a string. headers: not for secrets. timeout: seconds, default 10.
+- {{{{ cursor }}}} and {{{{ now }}}} are the only placeholders, in params and payload.
+- cron: 5 fields, Home Assistant's time zone.
+- cursor: select = JSONPath of the dates in the response, the newest is saved. \
+format = how it is SENT: iso, date, s, ms, or raw (needs initial_value). lag = \
+duration to refetch. align = hour or day (UTC); use it when the API returns \
+totals of a still running hour or day.
+- select: JSONPath (RFC 9535) of the records, which must be objects.
+- jq: optional program over the list of records; must output one list.
+- map: x = date key; y = key, list of keys, or {{series: key or [o, h, l, c]}}; \
+split_by = key that names the series; label = key with a text per point.
+- variables: name -> JSONPath, for use in card templates.
+- card: apexcharts-card configuration, with [[[ JavaScript ]]] templates. Without \
+series, one is made per stored series. A series is matched to the data by id, \
+else name. A series with entity shows that Home Assistant entity instead. transform is rejected: use data_generator, where \
+rows is [[ts, value], ...]. For scatter set all_series_config: {{extend_to: false}}.
+- keep: how long rows are stored, e.g. 90d; default from the card's range. \
+Required with range_selector, compare, energy_date_selection or sync.
+
+Limits: no pagination, redirects are refused, responses up to 10 MB. Changing \
+the request, cursor, select, jq or map fetches again; card edits do not."""
+
+SEE_GUIDE = (
+    "The whole chart document as YAML. The format is described at the yaml field "
+    "of cronchart/preview; run that first."
+)

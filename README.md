@@ -80,7 +80,7 @@ chart: earthquakes
 
 ## Editing through ha_mcp
 
-Admin only. `entry_id` is any cronchart connection.
+Admin only. `entry_id` is any cronchart connection. Agents get the chart format and the steps from `ha_get_integration(entry_id, include_ws_commands=True)`, so they do not need this README.
 
 ```text
 ha_set_integration(entry_id, ws_command="cronchart/preview",       ws_data={"yaml": "..."})   # runs once, saves nothing
