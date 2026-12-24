@@ -29,7 +29,13 @@ DOC = {
 HOUR = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
 
 
-async def _import(hass, hours_ago):
+def _row(hours_ago):
+    start = dt_util.as_local(HOUR - timedelta(hours=hours_ago)).isoformat()
+    return {"id": "sensor.power", "start": start, "mean": hours_ago, "min": 0, "max": 2 * hours_ago}
+
+
+@pytest.fixture
+async def ws(recorder_mock, hass, hass_ws_client):
     meta = {
         "mean_type": StatisticMeanType.ARITHMETIC,
         "has_sum": False,
@@ -41,20 +47,10 @@ async def _import(hass, hours_ago):
     }
     rows = [
         {"start": HOUR - timedelta(hours=h), "mean": h, "min": 0, "max": 2 * h}
-        for h in hours_ago
+        for h in (3, 2, 100)
     ]
     async_import_statistics(hass, meta, rows)
     await async_wait_recording_done(hass)
-
-
-def _row(hours_ago):
-    start = dt_util.as_local(HOUR - timedelta(hours=hours_ago)).isoformat()
-    return {"id": "sensor.power", "start": start, "mean": hours_ago, "min": 0, "max": 2 * hours_ago}
-
-
-@pytest.fixture
-async def ws(recorder_mock, hass, hass_ws_client):
-    await _import(hass, [3, 2, 100])
     _connection(hass, "http://unused.invalid")
     assert await async_setup_component(hass, DOMAIN, {})
     client = await hass_ws_client(hass)
