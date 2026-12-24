@@ -243,7 +243,7 @@ chart: earthquakes
 
 ## Gallery
 
-Earthquakes are real data from USGS, the rest is made up. Paths such as `/prices` stand for your own API.
+Earthquakes are real data from USGS, the rest is made up. Paths such as `/usage` stand for your own API.
 
 <table>
 <tr>
@@ -525,43 +525,40 @@ card:
 </td>
 <td width="50%" valign="top">
 
-**Power price today**<br>The cheapest hours and the peak stand out.
+**Energy use, last 24 hours**<br>A Home Assistant energy sensor, no API. The peak stands out.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/prices-440-dark.png">
-  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/prices-440-light.png" alt="Columns of the power price per hour, cheapest hours green, the peak orange" width="380">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/energy-440-dark.png">
+  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/energy-440-light.png" alt="Columns of energy use per hour, the peak orange and labelled" width="380">
 </picture>
 
 <details>
 <summary>YAML</summary>
 
-Response: `{"prices": [{"start": "<date and time>", "cents": 21}, ...]}`
-
-<!-- example:gallery_prices -->
+<!-- example:gallery_energy -->
 ```yaml
-chart: prices
-path: /prices
-cron: "5 * * * *"
-select: $.prices[*]
-map: {x: start, y: {price: cents}}
-variables: {cents: "$.prices[*].cents"}
+chart: energy
+connection: earthquakes              # any connection; it is not contacted
+statistics: sensor.home_energy       # an energy sensor in kWh, as in the Energy dashboard
+period: hour
+cron: "15 * * * *"
+map: {x: start, y: {energy: change}}   # change: what was added in that hour
+variables: {kwh: "$[*].change"}
 card:
   graph_span: 24h
-  span: {start: day}
   header:
     show: true
-    title: "[[[ const c = variables.cents; return c.length ? `Power costs ${Math.min(...c)} to ${Math.max(...c)} ¢/kWh today` : 'Power price today' ]]]"
+    title: "[[[ const k = variables.kwh ?? []; return k.length ? `${k.reduce((a, b) => a + b, 0).toFixed(1)} kWh used in 24 hours` : 'Energy use per hour' ]]]"
   series:
-    - name: price
+    - name: energy
       type: column
       show: {in_header: false, datalabels: true}
       data_generator: |
-        const sorted = rows.map(r => r[1]).sort((a, b) => a - b), low = sorted[3], high = sorted.at(-1);
-        return rows.map(([x, y]) => ({x, y, named: x === rows.find(r => r[1] === sorted[0])[0] || y === high,
-          fillColor: y <= low ? '#2a9d8f' : y === high ? '#f08c00' : '#7d8fa388'}));
+        const high = Math.max(...rows.map(r => r[1]));
+        return rows.map(([x, y]) => ({x, y, named: y === high, fillColor: y === high ? '#f08c00' : '#7d8fa388'}));
   apex_config:
     chart: {height: 220}
-    subtitle: {text: "Green: the cheapest hours. Orange: the peak.", offsetY: 4, style: {fontSize: 12px, color: var(--secondary-text-color)}}
+    subtitle: {text: "kWh per hour. Orange: the peak.", offsetY: 4, style: {fontSize: 12px, color: var(--secondary-text-color)}}
     plotOptions: {bar: {columnWidth: 80%, borderRadius: 2, dataLabels: {position: top}}}
     grid: {show: false}
     legend: {show: false}
@@ -569,9 +566,10 @@ card:
       offsetY: -12
       background: {enabled: false}
       style: {fontSize: 12px, fontWeight: 400, colors: [var(--primary-text-color)]}
-      formatter: "EVAL:(v, {seriesIndex: s, dataPointIndex: i, w}) => w.config.series[s].data[i]?.named ? v : ''"
+      formatter: "EVAL:(v, {seriesIndex: s, dataPointIndex: i, w}) => w.config.series[s].data[i]?.named ? v.toFixed(1) : ''"
     yaxis: {show: false, min: 0}
     xaxis: {labels: {format: "HH:mm"}, axisBorder: {show: false}, axisTicks: {show: false}}
+    tooltip: {y: {formatter: "EVAL:v => v?.toFixed(2) + ' kWh'"}}
 ```
 
 </details>
