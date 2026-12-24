@@ -794,6 +794,8 @@ ha_set_integration(entry_id, ws_command="cronchart/charts/delete", ws_data={"cha
 - Renamed series stay until they age out. Delete and recreate the chart to clear them.
 - A chart cannot be renamed: delete it and create it again.
 - After renaming a chart's sensor entity, reload open dashboards.
+- With `map`, open cards redraw after every fetch. `card: {update_interval: 1min}` redraws at that pace instead, and only while the chart is on the screen. Without `map`, new data always redraws.
+- The recorder stores the time of each fetch, without the sensor's attributes. To store nothing, add this to `configuration.yaml`: `recorder: {exclude: {entity_globs: ["sensor.cronchart_*"]}}`.
 
 </details>
 
