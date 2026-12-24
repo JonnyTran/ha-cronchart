@@ -12,7 +12,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/usage-800-dark.gif">
-  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/usage-800-light.gif" alt="Heatmap of power use, weekdays by hour, filling in over a week as the last updated time advances. Final title: Most power is used on Tue at 2:00" width="100%">
+  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/usage-800-light.gif" alt="Heatmap of power use, weekdays by hour, always the last 7 days: as the last updated time advances, new hours replace those of last week and the title follows the new peak" width="100%">
 </picture>
 
 | Why Cronchart | |
@@ -581,7 +581,7 @@ card:
 <details>
 <summary>YAML of the heatmap at the top</summary>
 
-Response: `{"updated": "Tue 14:00", "usage": [{"day": "Mon", "hour": 0, "kwh": 0.3}, ...]}`, with `"kwh": null` for hours to come.
+Response: `{"updated": "Tue 14:00", "usage": [{"day": "Mon", "hour": 0, "kwh": 0.3}, ...]}`, always the last 7 days.
 
 <!-- example:gallery_usage -->
 ```yaml
@@ -600,28 +600,28 @@ card:
   series:
     - name: Sun
       show: {in_header: false}
-      data_generator: "return rows.filter(r => r.day === 'Sun').map(r => ({x: String(r.hour), y: r.kwh ?? -1}));"
+      data_generator: "return rows.filter(r => r.day === 'Sun').map(r => ({x: String(r.hour), y: r.kwh}));"
     - name: Sat
       show: {in_header: false}
-      data_generator: "return rows.filter(r => r.day === 'Sat').map(r => ({x: String(r.hour), y: r.kwh ?? -1}));"
+      data_generator: "return rows.filter(r => r.day === 'Sat').map(r => ({x: String(r.hour), y: r.kwh}));"
     - name: Fri
       show: {in_header: false}
-      data_generator: "return rows.filter(r => r.day === 'Fri').map(r => ({x: String(r.hour), y: r.kwh ?? -1}));"
+      data_generator: "return rows.filter(r => r.day === 'Fri').map(r => ({x: String(r.hour), y: r.kwh}));"
     - name: Thu
       show: {in_header: false}
-      data_generator: "return rows.filter(r => r.day === 'Thu').map(r => ({x: String(r.hour), y: r.kwh ?? -1}));"
+      data_generator: "return rows.filter(r => r.day === 'Thu').map(r => ({x: String(r.hour), y: r.kwh}));"
     - name: Wed
       show: {in_header: false}
-      data_generator: "return rows.filter(r => r.day === 'Wed').map(r => ({x: String(r.hour), y: r.kwh ?? -1}));"
+      data_generator: "return rows.filter(r => r.day === 'Wed').map(r => ({x: String(r.hour), y: r.kwh}));"
     - name: Tue
       show: {in_header: false}
-      data_generator: "return rows.filter(r => r.day === 'Tue').map(r => ({x: String(r.hour), y: r.kwh ?? -1}));"
+      data_generator: "return rows.filter(r => r.day === 'Tue').map(r => ({x: String(r.hour), y: r.kwh}));"
     - name: Mon
       show: {in_header: false}
-      data_generator: "return rows.filter(r => r.day === 'Mon').map(r => ({x: String(r.hour), y: r.kwh ?? -1}));"
+      data_generator: "return rows.filter(r => r.day === 'Mon').map(r => ({x: String(r.hour), y: r.kwh}));"
   apex_config:
     chart: {type: heatmap, height: 250}
-    subtitle: {text: "[[[ return `kWh per hour this week. Last updated ${variables.updated}` ]]]", offsetY: 4, style: {fontSize: 12px, color: var(--secondary-text-color)}}
+    subtitle: {text: "[[[ return `kWh per hour, last 7 days. Last updated ${variables.updated}` ]]]", offsetY: 4, style: {fontSize: 12px, color: var(--secondary-text-color)}}
     fill: {type: solid, opacity: 1}
     stroke: {width: 2, colors: [var(--card-background-color)]}
     legend: {show: false}
@@ -633,7 +633,6 @@ card:
         enableShades: false
         colorScale:
           ranges:
-            - {from: -1, to: -1, color: "#7d8fa30d"}   # still to come
             - {from: 0, to: 0.4, color: "#7d8fa333"}
             - {from: 0.4, to: 0.8, color: "#f08c0040"}
             - {from: 0.8, to: 1.4, color: "#f08c0080"}
@@ -643,9 +642,7 @@ card:
       axisBorder: {show: false}
       axisTicks: {show: false}
       labels: {rotate: 0, formatter: "[[[ return v => v % 6 ? '' : v + ':00' ]]]"}
-    tooltip:
-      x: {formatter: "[[[ return v => v ]]]"}
-      y: {formatter: "[[[ return v => v < 0 ? 'still to come' : v + ' kWh' ]]]"}
+    tooltip: {x: {formatter: "[[[ return v => v ]]]"}}
 ```
 
 </details>
