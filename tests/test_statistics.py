@@ -4,7 +4,7 @@ import json
 from datetime import timedelta
 
 import pytest
-from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder import get_instance, history
 from homeassistant.components.recorder.models import StatisticMeanType
 from homeassistant.components.recorder.statistics import async_import_statistics
 from homeassistant.setup import async_setup_component
@@ -97,6 +97,22 @@ async def test_unknown_id_keeps_the_old_data(hass, ws):
     await entry.runtime_data["power"].async_refresh()
     assert not entry.runtime_data["power"].last_update_success
     assert await hass.data[DATA_DB].async_state("power") == before
+
+
+async def test_attributes_are_not_recorded(hass, ws):
+    start = dt_util.utcnow()
+    await hass.data[DATA_CHARTS].async_create_item({"yaml": json.dumps(DOC)})
+    await _settle(hass)
+    await async_wait_recording_done(hass)
+    entity = "sensor.cronchart_power"
+    live = hass.states.get(entity)
+    assert {"revision", "cursor", "rows"} <= live.attributes.keys()
+    states = await get_instance(hass).async_add_executor_job(
+        history.state_changes_during_period, hass, start, None, entity
+    )
+    stored = states[entity][-1]
+    assert stored.state == live.state
+    assert not {"revision", "cursor", "rows"} & stored.attributes.keys()
 
 
 @pytest.mark.parametrize(
