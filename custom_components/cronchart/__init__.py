@@ -1,4 +1,4 @@
-"""Chart any HTTP API, polled on a cron schedule."""
+"""Chart any HTTP API or Home Assistant's statistics, polled on a cron schedule."""
 
 import json
 import logging
@@ -42,6 +42,8 @@ def _short(value: Any, scrub) -> Any:
 
 
 def _sent(entry: ConfigEntry, request: dict) -> dict[str, Any]:
+    if "statistics" in request:
+        return {"statistics": request["statistics"], "period": request["period"]}
     headers, query = fetch.merge(
         entry.data, request["path"], request["headers"], request["params"]
     )

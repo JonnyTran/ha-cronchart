@@ -51,6 +51,17 @@ async def test_history_example():
     assert built["rows"] == {"mb": [[now, 5.6, {"label": "sea"}]]}
 
 
+async def test_statistics_example():
+    rows = [
+        {"id": "sensor.power", "start": f"2026-11-{day}T14:00:00-08:00", "mean": mean}
+        for day, mean in (("02", 100), ("09", 300), ("10", 50))
+    ]
+    built = await render.build(EXAMPLES["statistics"], rows)
+    records = built["card"]["variables"]["records"]
+    assert {"day": "Mon", "hour": 14, "value": 200} in records
+    assert {"day": "Tue", "hour": 14, "value": 50} in records
+
+
 @pytest.mark.skipif(
     not render.APEX.exists() or not render.browsers(),
     reason="needs Chromium and apexcharts-card",

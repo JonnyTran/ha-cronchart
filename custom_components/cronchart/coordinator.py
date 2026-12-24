@@ -103,6 +103,8 @@ async def async_collect(
     tokens = {"cursor": sent, "now": chart.fmt(now, "iso" if how == "raw" else how)}
     requests = {
         name: request
+        if "statistics" in request
+        else request
         | {
             "params": chart.fill(request["params"], tokens),
             "payload": chart.fill(request.get("payload"), tokens),
@@ -111,7 +113,14 @@ async def async_collect(
     }
     # one after the other: the first failure stops the run, and rate limits are shared
     answers = {
-        name: await fetch.request(
+        name: await fetch.statistics(
+            hass,
+            request["statistics"],
+            request["period"],
+            now - timedelta(seconds=keep),
+        )
+        if "statistics" in request
+        else await fetch.request(
             hass,
             entry,
             request["method"],

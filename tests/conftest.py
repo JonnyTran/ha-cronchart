@@ -20,6 +20,9 @@ def _database(monkeypatch, tmp_path):
 def _frontend(request):
     # the real one needs the home-assistant-frontend package
     if "hass" in request.fixturenames:
+        # the recorder must be set up before hass
+        if "recorder_mock" in request.fixturenames:
+            request.getfixturevalue("recorder_mock")
         hass = request.getfixturevalue("hass")
         mock_component(hass, "frontend")
         hass.data[DATA_EXTRA_MODULE_URL] = set()

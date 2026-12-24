@@ -2,7 +2,8 @@
 
 .venv/bin/python tools/render.py chart.yaml --data response.json --width 360,1000 -o /tmp/out
 
---data is the API's response; with several requests, one object {name: response}.
+--data is the API's response, or the list of rows of statistics; with several
+requests, one object {name: response}.
 cronchart/preview returns it as `response` with full: true.
 The theme and fonts are stand-ins for Home Assistant's.
 """

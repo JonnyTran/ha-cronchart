@@ -11,7 +11,7 @@ def test_example_is_valid():
     assert document.check(document.parse(EXAMPLE), "https://example.com") == 14 * 86400
 
 
-@pytest.mark.parametrize("key", [str(k) for k in document.CHART | document.REQUEST | document.REQUESTS])
+@pytest.mark.parametrize("key", [str(k) for k in document.CHART | document.REQUEST | document.STATISTICS | document.REQUESTS])
 def test_every_key_is_described(key):
     assert f"{key}: " in GUIDE.partition("\nKeys:")[2]
 
