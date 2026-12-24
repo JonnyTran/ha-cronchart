@@ -40,6 +40,7 @@ def _timeout(value: Any) -> float:
     raise probatio.Invalid("expected seconds above 0")
 
 
+PERIODS = ["5minute", "hour", "day", "week", "month", "year"]
 REQUEST = {
     probatio.Required("path"): str,
     probatio.Optional("method", default="GET"): probatio.In(["GET", "POST"]),
@@ -47,6 +48,12 @@ REQUEST = {
     probatio.Optional("payload"): probatio.Any(dict, str),
     probatio.Optional("headers", default=dict): {str: _scalar},
     probatio.Optional("timeout", default=10): _timeout,
+}
+STATISTICS = {
+    probatio.Required("statistics"): probatio.All(
+        cv.ensure_list, [str], probatio.Length(min=1)
+    ),
+    probatio.Optional("period", default="hour"): probatio.In(PERIODS),
 }
 CHART = {
     probatio.Required("chart"): str,
@@ -73,12 +80,31 @@ CHART = {
     probatio.Required("card"): dict,
     probatio.Optional("keep"): str,
 }
+
+
+def _request(keys: dict):
+    http = probatio.Schema(keys | REQUEST)
+    statistics = probatio.Schema(keys | STATISTICS)
+
+    def validate(value: Any) -> dict:
+        if not isinstance(value, dict) or "statistics" not in value:
+            return http(value)
+        if both := sorted({str(k) for k in REQUEST} & value.keys()):
+            raise probatio.Invalid(
+                f"'statistics' reads Home Assistant's history and cannot have "
+                f"{', '.join(both)}"
+            )
+        return statistics(value)
+
+    return validate
+
+
 REQUESTS = {
     probatio.Required("requests"): probatio.All(
-        {cv.slug: REQUEST}, probatio.Length(min=1)
+        {cv.slug: _request({})}, probatio.Length(min=1)
     )
 }
-ONE_REQUEST = probatio.Schema(CHART | REQUEST)
+ONE_REQUEST = _request(CHART)
 SEVERAL_REQUESTS = probatio.Schema(CHART | REQUESTS)
 
 
@@ -116,6 +142,8 @@ def parse(text: str) -> dict[str, Any]:
             "invalid chart: without 'map', variables.records holds the records"
         )
     for request in requests(doc).values():
+        if "statistics" in request:
+            continue
         if request["method"] == "GET" and "payload" in request:
             raise ValueError("invalid chart: 'payload' needs method: POST")
         if any(k.lower() == "host" for k in request["headers"]):
@@ -134,7 +162,8 @@ def requests(doc: dict) -> dict[str | None, dict]:
 def check(doc: dict, url: str) -> float:
     """Everything that can be checked without a request; returns keep in seconds."""
     for request in requests(doc).values():
-        fetch.build_url(url, request["path"])
+        if "statistics" not in request:
+            fetch.build_url(url, request["path"])
     try:
         next(CronSim(doc["cron"], datetime(2020, 1, 1)))
     except (CronSimError, StopIteration):

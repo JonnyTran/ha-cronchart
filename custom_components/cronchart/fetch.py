@@ -1,4 +1,4 @@
-"""One HTTP request and one jq run, plus scrubbing of connection secrets."""
+"""One HTTP request, one statistics read and one jq run, plus scrubbing of connection secrets."""
 
 import asyncio
 import base64
@@ -7,12 +7,14 @@ import math
 import re
 import time
 from contextlib import suppress
-from datetime import UTC
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import quote, quote_plus, unquote
 
 import aiohttp
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_HEADERS,
@@ -24,6 +26,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util import dt as dt_util
 from yarl import URL
 
 MAX_BYTES = 10 * 1024 * 1024
@@ -240,6 +243,50 @@ async def request(
         return await hass.async_add_executor_job(json.loads, body)
     except (ValueError, RecursionError):
         raise FetchError(f"response from {path} is not JSON") from None
+
+
+def _statistics_rows(
+    hass: HomeAssistant, ids: list[str], period: str, start: datetime
+) -> list[dict]:
+    found = statistics_during_period(
+        hass, start, None, set(ids), period, None,
+        {"mean", "min", "max", "sum", "state", "change"},
+    )
+    rows = []
+    for statistic_id in ids:
+        for row in found.get(statistic_id, []):
+            local = dt_util.as_local(dt_util.utc_from_timestamp(row["start"]))
+            rows.append(
+                {"id": statistic_id, "start": local.isoformat()}
+                | {
+                    key: row[key]
+                    for key in ("mean", "min", "max", "sum", "state", "change")
+                    if row.get(key) is not None
+                }
+            )
+    return rows
+
+
+async def statistics(
+    hass: HomeAssistant, ids: list[str], period: str, start: datetime
+) -> list[dict]:
+    """Home Assistant's long-term statistics since start, one row per id and period."""
+    if "recorder" not in hass.config.components:
+        raise FetchError("the recorder is not loaded, so statistics cannot be read")
+    rows = await get_instance(hass).async_add_executor_job(
+        _statistics_rows, hass, ids, period, start
+    )
+    if missing := [i for i in ids if not any(r["id"] == i for r in rows)]:
+        since = dt_util.as_local(start).strftime("%Y-%m-%d %H:%M")
+        why = (
+            "5minute statistics are kept for about 10 days"
+            if period == "5minute"
+            else "the sensor needs a state_class"
+        )
+        raise FetchError(
+            f"no statistics for {', '.join(missing)} since {since}: {why}"
+        )
+    return rows
 
 
 async def _read(stream: asyncio.StreamReader, keep: int) -> bytes:

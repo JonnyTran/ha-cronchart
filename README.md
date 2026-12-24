@@ -20,7 +20,7 @@
 | **Little work** | Describe the chart to your AI assistant. It previews real data through [ha_mcp](https://github.com/homeassistant-ai/ha-mcp), then saves the chart. |
 | **Stays current** | Refreshes on your schedule and catches up after a restart. Open dashboards follow. |
 | **Lightweight** | Can ask the API only for what is new. Stores only what the chart draws. |
-| **Flexible** | Join several APIs in one chart and reshape the data with `jq`. |
+| **Flexible** | Join several APIs, and Home Assistant's own sensor statistics, in one chart and reshape the data with `jq`. |
 
 [Get started](#get-started) · [Gallery](#gallery) · [Secrets and privacy](#secrets-and-privacy) · [Reference](#reference)
 
@@ -163,6 +163,77 @@ card:
 
 </details>
 
+<details>
+<summary>Example: a Home Assistant sensor, heatmap by hour of the week</summary>
+
+`statistics` reads a sensor's long-term statistics from Home Assistant instead of an API: no URL or token. The chart still names a connection, any one; it is not contacted. The sensor needs a `state_class`. The response is a list of rows like `{"id": "sensor.power", "start": "2026-12-01T14:00:00-08:00", "mean": 412.5, "min": 80, "max": 1900}`, with `start` in Home Assistant's time zone. `keep` is the range that is read.
+
+<!-- example:statistics -->
+```yaml
+chart: power_by_hour
+connection: earthquakes              # any connection; it is not contacted
+statistics: sensor.power             # one id or a list
+period: hour
+keep: 8w
+cron: "20 * * * *"
+jq: |
+  map(select(.mean != null)
+    | {day: (.start[:10] | strptime("%Y-%m-%d") | mktime | strftime("%a")), hour: (.start[11:13] | tonumber), mean})
+  | group_by([.day, .hour])
+  | map({day: .[0].day, hour: .[0].hour, value: (map(.mean) | add / length)})
+card:
+  header:
+    show: true
+    title: |
+      [[[ const top = [...variables.records].sort((a, b) => b.value - a.value)[0];
+          return top ? `Most power is used on ${top.day} at ${top.hour}:00` : 'Power by hour of the week'; ]]]
+  modern_tooltip: {enabled: false}
+  all_series_config: {show: {in_header: false}}
+  series:
+    - name: Sun
+      data_generator: "return rows.filter(r => r.day === 'Sun').map(r => ({x: String(r.hour), y: r.value}));"
+    - name: Sat
+      data_generator: "return rows.filter(r => r.day === 'Sat').map(r => ({x: String(r.hour), y: r.value}));"
+    - name: Fri
+      data_generator: "return rows.filter(r => r.day === 'Fri').map(r => ({x: String(r.hour), y: r.value}));"
+    - name: Thu
+      data_generator: "return rows.filter(r => r.day === 'Thu').map(r => ({x: String(r.hour), y: r.value}));"
+    - name: Wed
+      data_generator: "return rows.filter(r => r.day === 'Wed').map(r => ({x: String(r.hour), y: r.value}));"
+    - name: Tue
+      data_generator: "return rows.filter(r => r.day === 'Tue').map(r => ({x: String(r.hour), y: r.value}));"
+    - name: Mon
+      data_generator: "return rows.filter(r => r.day === 'Mon').map(r => ({x: String(r.hour), y: r.value}));"
+  apex_config:
+    chart: {type: heatmap, height: 250}
+    subtitle: {text: "Average W, last 8 weeks. Stronger orange: more.", offsetY: 4, style: {fontSize: 12px, color: var(--secondary-text-color)}}
+    fill: {type: solid, opacity: 1}
+    stroke: {width: 2, colors: [var(--card-background-color)]}
+    legend: {show: false}
+    dataLabels: {enabled: false}
+    grid: {show: false, padding: {top: -20}}
+    plotOptions:
+      heatmap:
+        radius: 2
+        enableShades: false
+        colorScale:
+          ranges:
+            - {from: 0, to: 200, color: "#7d8fa333"}
+            - {from: 200, to: 500, color: "#f08c0040"}
+            - {from: 500, to: 1000, color: "#f08c0080"}
+            - {from: 1000, to: 100000, color: "#f08c00"}
+    xaxis:
+      type: category
+      axisBorder: {show: false}
+      axisTicks: {show: false}
+      labels: {rotate: 0, formatter: "[[[ return v => v % 6 ? '' : v + ':00' ]]]"}
+    tooltip:
+      x: {formatter: "[[[ return v => v + ':00' ]]]"}
+      y: {formatter: "[[[ return v => Math.round(v) + ' W' ]]]"}
+```
+
+</details>
+
 ### 4. Add the card
 
 ```yaml
@@ -172,7 +243,7 @@ chart: earthquakes
 
 ## Gallery
 
-Earthquakes are real data from USGS, the rest is made up. Paths such as `/prices` stand for your own API.
+Earthquakes are real data from USGS, the rest is made up. Paths such as `/usage` stand for your own API.
 
 <table>
 <tr>
@@ -454,43 +525,40 @@ card:
 </td>
 <td width="50%" valign="top">
 
-**Power price today**<br>The cheapest hours and the peak stand out.
+**Energy use, last 24 hours**<br>A Home Assistant energy sensor, no API. The peak stands out.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/prices-440-dark.png">
-  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/prices-440-light.png" alt="Columns of the power price per hour, cheapest hours green, the peak orange" width="380">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/energy-440-dark.png">
+  <img src="https://raw.githubusercontent.com/JonnyTran/ha-cronchart/main/docs/img/energy-440-light.png" alt="Columns of energy use per hour, the peak orange and labelled" width="380">
 </picture>
 
 <details>
 <summary>YAML</summary>
 
-Response: `{"prices": [{"start": "<date and time>", "cents": 21}, ...]}`
-
-<!-- example:gallery_prices -->
+<!-- example:gallery_energy -->
 ```yaml
-chart: prices
-path: /prices
-cron: "5 * * * *"
-select: $.prices[*]
-map: {x: start, y: {price: cents}}
-variables: {cents: "$.prices[*].cents"}
+chart: energy
+connection: earthquakes              # any connection; it is not contacted
+statistics: sensor.home_energy       # an energy sensor in kWh, as in the Energy dashboard
+period: hour
+cron: "15 * * * *"
+map: {x: start, y: {energy: change}}   # change: what was added in that hour
+variables: {kwh: "$[*].change"}
 card:
   graph_span: 24h
-  span: {start: day}
   header:
     show: true
-    title: "[[[ const c = variables.cents; return c.length ? `Power costs ${Math.min(...c)} to ${Math.max(...c)} ¢/kWh today` : 'Power price today' ]]]"
+    title: "[[[ const k = variables.kwh ?? []; return k.length ? `${k.reduce((a, b) => a + b, 0).toFixed(1)} kWh used in 24 hours` : 'Energy use per hour' ]]]"
   series:
-    - name: price
+    - name: energy
       type: column
       show: {in_header: false, datalabels: true}
       data_generator: |
-        const sorted = rows.map(r => r[1]).sort((a, b) => a - b), low = sorted[3], high = sorted.at(-1);
-        return rows.map(([x, y]) => ({x, y, named: x === rows.find(r => r[1] === sorted[0])[0] || y === high,
-          fillColor: y <= low ? '#2a9d8f' : y === high ? '#f08c00' : '#7d8fa388'}));
+        const high = Math.max(...rows.map(r => r[1]));
+        return rows.map(([x, y]) => ({x, y, named: y === high, fillColor: y === high ? '#f08c00' : '#7d8fa388'}));
   apex_config:
     chart: {height: 220}
-    subtitle: {text: "Green: the cheapest hours. Orange: the peak.", offsetY: 4, style: {fontSize: 12px, color: var(--secondary-text-color)}}
+    subtitle: {text: "kWh per hour. Orange: the peak.", offsetY: 4, style: {fontSize: 12px, color: var(--secondary-text-color)}}
     plotOptions: {bar: {columnWidth: 80%, borderRadius: 2, dataLabels: {position: top}}}
     grid: {show: false}
     legend: {show: false}
@@ -498,9 +566,10 @@ card:
       offsetY: -12
       background: {enabled: false}
       style: {fontSize: 12px, fontWeight: 400, colors: [var(--primary-text-color)]}
-      formatter: "EVAL:(v, {seriesIndex: s, dataPointIndex: i, w}) => w.config.series[s].data[i]?.named ? v : ''"
+      formatter: "EVAL:(v, {seriesIndex: s, dataPointIndex: i, w}) => w.config.series[s].data[i]?.named ? v.toFixed(1) : ''"
     yaxis: {show: false, min: 0}
     xaxis: {labels: {format: "HH:mm"}, axisBorder: {show: false}, axisTicks: {show: false}}
+    tooltip: {y: {formatter: "EVAL:v => v?.toFixed(2) + ' kWh'"}}
 ```
 
 </details>
@@ -597,6 +666,8 @@ card:
 | `map` | Turns records into dated points that are kept as history. Without it, only the newest records are kept |
 | `variables` | Values from the response, for use in card templates |
 | `requests` | Several requests in one chart, see the example above |
+| `statistics` | Instead of `path`: one or more Home Assistant sensor ids, whose long-term statistics are read for the range `keep`. Needs no URL or token; the chart's connection is not contacted |
+| `period` | With `statistics`: `5minute`, `hour` (default), `day`, `week`, `month` or `year` |
 | `cursor` | Asks only for data newer than the last fetch. `format`: `iso`, `date`, `s`, `ms` or `raw` (needs `initial_value`) |
 | `{{ cursor }}`, `{{ now }}` | Work in `params` and `payload`, at any depth |
 | `headers` | Extra headers, not for secrets |
@@ -705,6 +776,12 @@ ha_set_integration(entry_id, ws_command="cronchart/charts/delete", ws_data={"cha
 - Responses and `jq` output are capped at 10 MB; `jq` has 5 seconds and 256 MB.
 - `align` uses UTC days. If the API's days follow another zone, set `lag: 1d`. Dates without a zone are read in Home Assistant's time zone.
 
+**Statistics**
+
+- The sensor needs a `state_class`, or Home Assistant keeps no statistics for it.
+- `5minute` only reaches back as far as the recorder keeps short-term statistics, about 10 days.
+- The range read is always `keep`. A chart still needs a connection, which is not contacted.
+
 **Charts**
 
 - With dates: line, area, column, scatter, candlestick, range area, pie, donut, radial bar. Without `map`, with `xaxis: {type: category}`: columns, bars, heatmap, treemap, radar. Not timeline or Sankey.
@@ -751,7 +828,7 @@ See a chart before saving it, at several card widths, without Home Assistant (ne
 .venv/bin/python tools/render.py chart.yaml --data response.json --width 360,500,1000 --theme dark,light -o /tmp/out
 ```
 
-`response.json` is the API's response, or `{name: response}` with `requests`; `cronchart/preview` with `"full": true` returns it as `response`. The script exits with 1 on a JavaScript error or an empty chart. `--viewport 1600` tests a narrow card on a wide screen.
+`response.json` is the API's response (with `statistics`, the list of rows), or `{name: response}` with `requests`; `cronchart/preview` with `"full": true` returns it as `response`. The script exits with 1 on a JavaScript error or an empty chart. `--viewport 1600` tests a narrow card on a wide screen.
 
 To release, raise `version` in `custom_components/cronchart/manifest.json`. After the merge to `main`, and once the checks pass, CI creates the tag and the GitHub release `v<version>`.
 

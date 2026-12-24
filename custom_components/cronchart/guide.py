@@ -33,8 +33,16 @@ entry holds the base URL and the credentials and adds them to every request belo
 Never put secrets in the YAML; !secret and Jinja templates do not work.
 - path: below the base URL, without a query. Or a whole http(s):// URL of another \
 service: that request gets nothing from the connection, so only for APIs without a key.
+- statistics: instead of path, method, params, payload, headers and timeout, read Home Assistant's \
+own long-term statistics: one sensor id or a list. No URL or token; the connection \
+is still needed and is not contacted. The response is one list of rows in time order \
+per id, {{id, start, mean, min, max, sum, state, change}} with missing values left out; \
+start is ISO 8601 in Home Assistant's time zone, so jq reads the local hour as \
+.start[11:13]. The range is keep. The sensor needs a state_class.
+- period: with statistics, 5minute, hour (default), day, week, month or year. \
+5minute only reaches back about 10 days.
 - requests: instead of path and the keys of the next line, several requests \
-of one or more services, {{name: {{path: ..., params: ...}}}}. cursor, select, jq \
+of one or more services, {{name: {{path: ..., params: ...}}}} or {{name: {{statistics: ...}}}}. cursor, select, jq \
 and variables then read one object, {{name: response}}. If one fails, nothing is saved.
 - method: GET (default) or POST. params: query. payload: POST only, a mapping \
 (sent as JSON) or a string. headers: not for secrets. timeout: seconds, default 10.
